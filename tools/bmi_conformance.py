@@ -1,4 +1,5 @@
-"""CSDMS's BMI conformance tests (bmi-tester) on HspfBmi, run on RESPEC's standard test TEST10.
+"""CSDMS's BMI conformance tests (bmi-tester) on HspfBmi, run on BOUND10: RESPEC's standard test TEST10 with two reach
+inflows the wrapper can set (tests/conftest.py), so the tests cover every grid and kind of variable.
 
     uv run python tools/bmi_conformance.py
 
@@ -64,12 +65,15 @@ def main() -> int:
     args = ["-q", "-p", "no:cacheprovider", *os.environ.get("BMI_CONFORMANCE_ARGS", "").split()]
     with tempfile.TemporaryDirectory(prefix="hspf-bmi-conformance-", ignore_cleanup_errors=True) as tmp:
         step = prepare(Path(tmp) / "model")
+        import conftest
+
+        uci = conftest.with_entries(Path(tmp) / "model", "BOUND10")
         # bmi-tester copies the manifest (here the config alone) into a folder of its own, so every path is absolute;
         # each initialize makes the run folder afresh
         (Path(tmp) / "hspf.toml").write_text(
-            f'uci = "{(Path(tmp) / "model" / "TEST10.UCI").as_posix()}"\n'
+            f'uci = "{uci.as_posix()}"\n'
             f'run_dir = "{(Path(tmp) / "run").as_posix()}"\nhspf = "{step.as_posix()}"\n')
-        print(f"bmi-tester {__version__}, every stage, TEST10", flush=True)
+        print(f"bmi-tester {__version__}, every stage, BOUND10", flush=True)
         prev = os.getcwd()
         os.chdir(tmp)
         try:

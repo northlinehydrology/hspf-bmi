@@ -82,6 +82,22 @@ def base_inputs(dest: Path) -> Path:
     return dest
 
 
+# TEST10 with two EXT SOURCES entries into reach inflows, each with a factor of 0, so that as built they add nothing:
+# reach inflows HspfBmi can set. WDM 39 (hourly) into reach 1, which HSPF moves from its one read of the dataset, and
+# WDM 140 (daily, divided over the hours) into reach 4, which HSPF reads on its own
+BOUND10_ENTRIES = ("WDM     39 PREC     ENGLZERO       0.0SAME RCHRES   1     INFLOW IVOL\n"
+                   "WDM    140 CLND     ENGL           0.0DIV  RCHRES   4     INFLOW IVOL\n")
+
+
+def with_entries(folder: Path, name: str, entries: str = BOUND10_ENTRIES) -> Path:
+    """TEST10 with ``entries`` added to its EXT SOURCES block, as ``name``.UCI in folder (its output files named
+    after it)."""
+    text = (folder / "TEST10.UCI").read_text()
+    text = text.replace("END EXT SOURCES", entries + "END EXT SOURCES", 1).replace("test10.", f"{name.lower()}.")
+    (folder / f"{name}.UCI").write_text(text)
+    return folder / f"{name}.UCI"
+
+
 def run_stock(folder: Path, uci: str) -> None:
     # HSPF's batch program reads the UCI file's name from standard input
     p = subprocess.run([str(STOCK)], cwd=folder, input=uci + "\n", text=True, capture_output=True, timeout=600)

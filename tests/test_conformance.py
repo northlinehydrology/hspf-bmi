@@ -1,4 +1,4 @@
-"""CSDMS's bmi-tester, every stage, on TEST10 (tools/bmi_conformance.py), as a subprocess: bmi-tester runs pytest
+"""CSDMS's bmi-tester, every stage, on BOUND10 (TEST10 with reach inflows that can be set; tools/bmi_conformance.py), as a subprocess: bmi-tester runs pytest
 itself."""
 
 from __future__ import annotations

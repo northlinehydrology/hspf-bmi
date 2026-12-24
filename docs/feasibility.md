@@ -3,7 +3,8 @@
 Short answer: yes. HSPF already has the hook a stepped run needs, and with it a run paused every day gives the
 unbroken run's results, bit for bit, on RESPEC's standard test models. The exceptions come from HSPF itself: two
 places where stock HSPF's results already depend on how it divides a run into inspans. Two rules keep a run clear of
-both (below); the wrapper documents them but does not yet check them.
+both (below): `initialize` refuses windows that would split the IHM option's daily ratio, and warns when the run's
+first WDM read starts before its data.
 
 Checked Dec 24, 2026, on HSPF 12.5 built with gfortran on macOS 14 (Apple silicon). Reproduce with
 `tools/build_hspf.sh` and `uv run python -I tools/check_stepping.py --late`.
@@ -158,15 +159,19 @@ daily steps, the IHM evapotranspiration option (TEST15) and three canopy layers 
 
 Each difference has one of four causes:
 
-**1. Inputs with no value at the run's start (TEST05, TEST11).** When HSPF first reads a WDM dataset that has no
-value at the run's initial point, `GETWDM` (`HRUNTSGW.FOR`, about line 99) reads from the next point instead and
-fills the inspan with the series shifted one interval late (`CURVAL(1)= TBUFF(J - 1)`; the first value of a mean
-series becomes undefined). It does this only on the run's first read. So the shift lasts for HSPF's first inspan:
-in an unbroken one-year run, the whole year; in a stepped run, the first window, after which the next read is aligned
-and one value is used twice. TEST05 and TEST11 read datasets that start exactly at START. Moved one day later
-(LATE05, LATE11), so that every dataset has a value at the initial point, both match exactly, daily and hourly.
-This is stock HSPF's behaviour, not stepping's: a stock run too long for one INPAD gets the same shift in its first
-inspan only.
+**1. The run's first WDM read starts before its data (TEST05, TEST11).** HSPF reads each input from one step before
+START. TEST05 and TEST11 are 30-minute runs whose first WDM read is DSN 39, hourly precipitation that starts at START.
+For a read that starts in a WDM group with no data and takes a dataset with a longer step than the caller's, the WDM
+library's `WTGTVL` (`WDTMS1.FOR`, about line 1222) takes where the first value starts from a date it keeps from its
+previous call. The run's first read has none (zero, since HSPF's locals are static), so the first hourly value fills
+one 30-minute step instead of two and every later value of that read comes one step early. `GETWDM` reads an inspan
+in calls of 500 values: unbroken, the first 500 values are early (to Jan 11); stepped daily, only the first day's.
+Later reads are placed right. The models that read DSN 39 first at its own hourly step (TEST04, TEST07-10, TEST15)
+are not affected. Moved one day later (LATE05, LATE11), so that the first read starts inside the data, both match
+exactly, daily and hourly. This is stock HSPF's behaviour, not stepping's: RESPEC's reference outputs follow the
+unbroken run, and a stock run with a smaller INPAD gets the same results as the stepped one. An earlier version of
+this note put the cause in `GETWDM`'s fallback for a failed first read; a trace shows that `WDTGET` returns 0 there
+and the fallback never runs.
 
 **2. A saved local in the IHM evapotranspiration option (TEST15 hourly).** `ETLZON` (`HPERWAT.FOR`, about line
 3188) keeps `LZRAT` with `SAVE`, outside the OSV. It sets it at the first interval of each day and, when `VLE` is 2
@@ -195,19 +200,22 @@ compiler leaves in `J`. That is TEST07's three extra report lines against the Wi
 
 ## The wrapper's rules
 
-From the above, a run is held to these rules. `HspfBmi` refuses a run that breaks the first two; the last three are
-the user's to follow, and the wrapper does not check them yet:
+From the above, a run is held to these rules. `HspfBmi` refuses a run that breaks the first three and warns for
+the fourth:
 
 - **One ingroup.** HSPF runs ingroups one after another, each over the whole run, so a UCI with several cannot be
   paused at one time. Refused at `initialize`, as is an operation listed outside INGRP, which HSPF runs in an
   ingroup of its own (`HRINGEN.FOR`).
 - **A time step that is a whole number of the ingroup's INDELT.** Refused otherwise; HSPF stops with
   `window_not_multiple_of_delt` if asked anyway (TEST06's daily step refuses hourly windows).
-- **Daily windows, aligned to midnight, are the recommended setting** (the default `time_step` is 86400 s). They
-  keep clear of the IHM saved local, and HSPF's daily computations (evapotranspiration, snow) start at midnight.
-- **Every input dataset should have a value at the run's initial point.** Where one starts exactly at START, HSPF
-  itself shifts it one interval in its first inspan, so a stepped run differs from the unbroken run in that one
-  window. Start the run one step later or extend the dataset back one step.
+- **Windows that end at midnight where a PERLND but the last uses the IHM evapotranspiration option.** Refused
+  otherwise, since the saved local would carry one PERLND's ratio to another. Daily windows aligned to midnight are
+  the recommended setting for any model (the default `time_step` is 86400 s): HSPF's daily computations
+  (evapotranspiration, snow) start at midnight.
+- **The run's first WDM read should start inside its dataset's data.** Where that dataset starts exactly at START and
+  has a longer step than the run's, HSPF's WDM library places the read's values early, for a different length in a
+  stepped run than in the unbroken one. `initialize` warns (`HspfWarning`). Start the run one step later or extend
+  the dataset back one step.
 - **One process per model.** HSPF's COMMON blocks hold one model per process; each `HspfBmi` runs its own HSPF.
 
 ## Through the BMI
@@ -232,8 +240,6 @@ the hooks read it from there.
 
 - HEC-DSS is optional (`HSPFBMI_DSS=1`, docs/hecdss.md) and not yet the default. RESPEC's TEST12 and TEST10
   reference echo files predate the PLANK table's last three fields.
-- The two user rules are not checked. `initialize` could warn when an input dataset starts at START (it needs the
-  WDM file read) and refuse windows shorter than a day when a PERLND uses the IHM evapotranspiration option.
 - Windows wider than HSPF's inspan. When the window is wider than the INPAD's width, HSPF splits each window into
   inspans another way (`HOSUPER.FOR`, about lines 141-247), and the second piece keeps a count that marks it as the
   run's first call (`FSTCAL`), which DURANL, ACIDPH, PUTTSS and PUTWDM read. TEST10 and WOUT10 at a 300-day window
@@ -241,9 +247,10 @@ the hooks read it from there.
   windows are far narrower than any inspan.
 - Each read copies every operation's whole OSV through a file. Fine for daily reads of the standard models; reading
   only the words the variables need would cut it for large models read often.
-- The upstream findings above (the GETWDM first-read shift, the `SAVE LZRAT` local, the `PEADFG(J)` index, the
-  three sizes of `/CRINTP/`) are written up as drafts for RESPEC, not sent; `/CRINTP/`'s is
-  [upstream-issue-crintp-sizes.md](upstream-issue-crintp-sizes.md). So is one found by reading:
+- The upstream findings above are written up as draft issues for RESPEC, not filed:
+  [WTGTVL placing a run's first read early](upstream-issue-wtgtvl-first-read.md),
+  [the `SAVE LZRAT` local](upstream-issue-etlzon-lzrat.md), [the `PEADFG(J)` index](upstream-issue-hperpes-peadfg.md)
+  and [the three sizes of `/CRINTP/`](upstream-issue-crintp-sizes.md). So is one found by reading:
   [EVAPT zeroes only the first canopy layer's `CEPE`](upstream-issue-evapt-cepe.md).
 - `hspfbintoolbox` could not read either this build's or RESPEC's reference `.hbn` files, so `.hbn` files are
   compared record by record by `hspf_bmi.outputs`.
