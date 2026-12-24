@@ -2,6 +2,7 @@
 
 [![test](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml)
 [![PyPI](https://img.shields.io/pypi/v/hspf-bmi)](https://pypi.org/project/hspf-bmi/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25604520.svg)](https://doi.org/10.5281/zenodo.25604520)
 
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HSPF, the Hydrological Simulation
 Program - FORTRAN. HSPF runs once, start to end, as it always does; the wrapper pauses it at the end of each window (a
@@ -11,9 +12,10 @@ states between windows and run it beside other models. Output stepped through th
 **hspf-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency, the U.S. Geological
 Survey or RESPEC.** It is named for HSPF so that people looking for that model can find it.
 
-**Status:** 0.1.1, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/)), alpha: the interface may
-still change. It works with HSPF 12.5 (RESPEC's tag 12.5.3.0), built by gfortran on Linux, macOS and Windows
-([COMPATIBILITY.md](COMPATIBILITY.md)). What it has:
+**Status:** 0.1.1, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/),
+[Zenodo](https://doi.org/10.5281/zenodo.25604520)), alpha: the interface may still change. It works with HSPF 12.5
+(RESPEC's tag 12.5.3.0), built by gfortran on Linux, macOS and Windows ([COMPATIBILITY.md](COMPATIBILITY.md)). What
+it has:
 
 - `HspfBmi`, a BMI 2.0 model in Python with seconds as its time unit (below, and [docs/bmi.md](docs/bmi.md));
 - the stepping build it runs on: RESPEC's HSPF libraries, unchanged, with hspf-bmi's main program and its versions
@@ -179,4 +181,5 @@ a new one is added are in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 BSD 3-Clause (see LICENSE), copyright Andrew Sommerlot. HSPF is public-domain software developed for the U.S. EPA
 and USGS and maintained by RESPEC; it is not included here, and the build script downloads RESPEC's source.
-Citation details are in [CITATION.cff](CITATION.cff).
+Citation details are in [CITATION.cff](CITATION.cff). Each release is archived on Zenodo; the DOI
+[10.5281/zenodo.25604520](https://doi.org/10.5281/zenodo.25604520) cites all versions.

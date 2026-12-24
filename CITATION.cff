@@ -8,6 +8,7 @@ authors:
   - family-names: Sommerlot
     given-names: Andrew
     affiliation: Northline Hydrology
+doi: 10.5281/zenodo.25604520
 license: BSD-3-Clause
 repository-code: "https://github.com/northlinehydrology/hspf-bmi"
 keywords:
