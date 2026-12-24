@@ -23,19 +23,24 @@ Q = BOUNDARY.name
 IVOL = "channel_entrance_water_x-section__volume_flow_rate"
 
 
-def start(config, tmp_path, name: str, entries: str) -> HspfBmi:
-    """TEST10 with ``entries`` added to its EXT SOURCES, as ``name``.UCI, stepped hourly."""
+def start(config, tmp_path, name: str, entries: str, step: int = 3600) -> HspfBmi:
+    """TEST10 with ``entries`` added to its EXT SOURCES, as ``name``.UCI, stepped hourly unless ``step`` says."""
     config()  # the model folder
     uci = with_entries(tmp_path / "model", name, entries)
     m = HspfBmi()
-    m.initialize(str(config(uci=uci.as_posix(), time_step=3600)))
+    m.initialize(str(config(uci=uci.as_posix(), time_step=step)))
     return m
 
 
-def start_test10(config) -> HspfBmi:
+def start_test10(config, step: int = 3600) -> HspfBmi:
     m = HspfBmi()
-    m.initialize(str(config(time_step=3600)))
+    m.initialize(str(config(time_step=step)))
     return m
+
+
+def close(b: float, t: float, q: float) -> bool:
+    """Whether reach inflows b and t differ by q: IVOL is single precision in HSPF, and so is the inflow it adds."""
+    return abs((b - t) - q) <= 2**-22 * max(abs(b), q) + 2**-23 * q
 
 
 @pytest.fixture
@@ -85,10 +90,6 @@ def test_inflow_set_is_what_hspf_adds_to_the_reach(pair):
         bound.update()
         test.update()
         return values(bound, IVOL), values(test, IVOL)
-
-    def close(b: float, t: float, q: float) -> bool:
-        # IVOL is single precision in HSPF, and so is the inflow it adds
-        return abs((b - t) - q) <= 2**-22 * max(abs(b), q) + 2**-23 * q
 
     for _ in range(24):
         step()
@@ -165,6 +166,47 @@ def test_no_inflow_into_a_reach_with_hydr_off(config, tmp_path):
         assert np.isnan(vol[reaches.index(4)]) and np.isfinite(vol[reaches.index(3)])  # reach 4's HYDR is off
     finally:
         m.finalize()
+
+
+def test_an_inflow_holds_through_a_daily_window(config, tmp_path):
+    """Stepped daily, the hourly TEST10 runs 24 intervals in each update, and the inflow set is added in each: the
+    reach inflow in a window's last interval differs from TEST10's by the value set."""
+    bound = start(config, tmp_path, "BOUND10", BOUND10_ENTRIES, step=86400)
+    test = start_test10(config, step=86400)
+    try:
+        reaches = test.object_ids(test.get_var_grid(IVOL))
+        r1, r4 = reaches.index(1), reaches.index(4)
+        upstream = [reaches.index(n) for n in (1, 2, 3)]
+        bound.set_value(Q, np.array([np.nan, 0.75]))  # reach 4 first: nothing upstream of it changes
+        for _ in range(3):
+            bound.update()
+            test.update()
+            b, t = values(bound, IVOL), values(test, IVOL)
+            assert close(b[r4], t[r4], 0.75)
+            np.testing.assert_array_equal(b[upstream], t[upstream])
+        bound.set_value(Q, np.array([2.5, np.nan]))  # then reach 1, which has no reach upstream
+        for _ in range(3):
+            bound.update()
+            test.update()
+            assert close(values(bound, IVOL)[r1], values(test, IVOL)[r1], 2.5)
+    finally:
+        bound.finalize()
+        test.finalize()
+
+
+def test_values_set_before_finalize_hold_to_the_end(config, tmp_path):
+    """finalize writes what was set since the last update and lets HSPF run to its end: an inflow set just before
+    finalize, with no update after it, changes what HSPF prints for the year."""
+    printed = []
+    for v in (np.nan, 0.75):
+        m = start(config, tmp_path, "BOUND10", BOUND10_ENTRIES)
+        m.update()
+        m.set_value(Q, np.array([np.nan, v]))
+        m.finalize()
+        printed.append((m._run_dir / "bound10.out").read_text())
+        with pytest.raises(RuntimeError, match="finalized"):
+            m.update()
+    assert printed[0] != printed[1]
 
 
 def test_negative_inflow_is_refused(pair):
