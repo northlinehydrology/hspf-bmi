@@ -13,6 +13,8 @@
   HEC-DSS version 6 library in RESPEC's source, built with gfortran, and writes `dssdump`, which prints a DSS file's
   series. TEST12, TEST12 a day later and TEST14 then join the tests; TEST14's DSS series equal RESPEC's. CI runs
   each OS with and without it. Findings and the recommendation in docs/hecdss.md.
+- Two draft issues for RESPEC in `docs/`: `/CRINTP/`'s three sizes, and EVAPT zeroing only the first canopy
+  layer's `CEPE` (found by reading).
 
 ## 0.1.1 (2026-12-24)
 

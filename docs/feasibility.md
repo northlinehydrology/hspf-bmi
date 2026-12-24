@@ -242,6 +242,8 @@ the hooks read it from there.
 - Each read copies every operation's whole OSV through a file. Fine for daily reads of the standard models; reading
   only the words the variables need would cut it for large models read often.
 - The upstream findings above (the GETWDM first-read shift, the `SAVE LZRAT` local, the `PEADFG(J)` index, the
-  three sizes of `/CRINTP/`) are written up as drafts for RESPEC, not sent.
+  three sizes of `/CRINTP/`) are written up as drafts for RESPEC, not sent; `/CRINTP/`'s is
+  [upstream-issue-crintp-sizes.md](upstream-issue-crintp-sizes.md). So is one found by reading:
+  [EVAPT zeroes only the first canopy layer's `CEPE`](upstream-issue-evapt-cepe.md).
 - `hspfbintoolbox` could not read either this build's or RESPEC's reference `.hbn` files, so `.hbn` files are
   compared record by record by `hspf_bmi.outputs`.
