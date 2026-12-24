@@ -9,15 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from conftest import BUILD, have_build
+from conftest import need_build
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "bmi_conformance.py"
 
 
 def test_bmi_tester_passes():
-    if not have_build():
-        pytest.skip(f"no HSPF build in {BUILD}")
+    need_build()
     if not TOOL.exists():
         pytest.skip(f"no {TOOL} beside the tests")
     pytest.importorskip("bmi_tester")
