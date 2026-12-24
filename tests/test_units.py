@@ -1,4 +1,4 @@
-"""Unit conversion: HSPF's internal units to SI, exactly, for English and metric RCHRES and any time step. The
+"""Unit conversion: HSPF's internal units to SI, exactly, for every kind, English and metric, and any time step. The
 printed-report tests (test_stepping.py, test_standard_models.py) check that HSPF's internal units are the ones
 assumed here."""
 
@@ -37,3 +37,54 @@ def test_water_variables_have_si_units():
           "flow": "m3 s-1"}
     assert {k: UNITS[k] for k in si} == si
     assert {s.kind for s in SPECS} <= set(UNITS)
+
+
+TON = 907.18474  # kg per short ton, exactly
+ACRE = 4046.8564224  # m2, exactly
+KCAL = 4186.8  # J, the International Table calorie
+BTU = 1055.05585262  # J, the International Table BTU
+POUND = 0.45359237  # kg, exactly
+
+
+@pytest.mark.parametrize("delt", [1, 15, 60, 1440])
+def test_temperatures_land_sediment_heat_fluxes_and_concentrations_are_the_same_in_both_unit_systems(delt):
+    """Degrees C, short tons per acre, kcal/m2 per interval and mg/l in both unit systems (HPERTMP, HPERSED, HIMPSLD,
+    HTRCH's QTOTAL to QBED, RCHRES concentrations)."""
+    for uunits in (1, 2):
+        assert _factor("temperature", uunits, delt) == 1.0
+        assert _factor("areal_mass", uunits, delt) == pytest.approx(TON / ACRE, rel=1e-15)
+        assert _factor("areal_mass_rate", uunits, delt) == pytest.approx(TON / ACRE / (delt * 60), rel=1e-15)
+        assert _factor("energy_flux", uunits, delt) == pytest.approx(KCAL / (delt * 60), rel=1e-15)
+        assert _factor("concentration", uunits, delt) == 1.0e-3
+
+
+@pytest.mark.parametrize("delt", [1, 60, 1440])
+def test_reach_heat_and_mass_follow_uunits(delt):
+    """Heat is degrees C times volume, and mass mg/l times volume: ft3 in English units, m3 in metric (HRCHHTR,
+    HRCHSED, HRCHOXR, HRCHNUT). Water holds 1000 kcal per degree C per m3."""
+    for uunits, vol in ((1, FOOT**3), (2, 1.0)):
+        assert _factor("heat", uunits, delt) == pytest.approx(1000 * KCAL * vol, rel=1e-15)
+        assert _factor("heat_rate", uunits, delt) == pytest.approx(1000 * KCAL * vol / (delt * 60), rel=1e-15)
+        assert _factor("mass", uunits, delt) == pytest.approx(1.0e-3 * vol, rel=1e-15)
+        assert _factor("mass_rate", uunits, delt) == pytest.approx(1.0e-3 * vol / (delt * 60), rel=1e-15)
+
+
+def test_factors_agree_with_hspfs_own_print_factors():
+    """HSPF prints its internal units with factors of its own, given to three to five figures in its source."""
+    assert _factor("heat", 1, 60) / BTU == pytest.approx(112.37, rel=1e-4)  # BTU per deg C ft3 (HTPRT)
+    assert _factor("heat", 2, 60) / KCAL == pytest.approx(1000.0, rel=1e-15)  # kcal per deg C m3 (HTPRT)
+    assert _factor("energy_flux", 1, 1) * 60 / BTU * FOOT**2 == pytest.approx(0.369, rel=1e-3)  # BTU/ft2 per kcal/m2
+    assert _factor("mass", 1, 60) / TON == pytest.approx(3.121e-8, rel=1e-3)  # tons per mg/l ft3 (HRCHSED)
+    assert _factor("mass", 2, 60) / 1000 == pytest.approx(1.0e-6, rel=1e-12)  # tonnes per mg/l m3 (HRCHSED)
+    assert _factor("mass", 1, 60) / POUND == pytest.approx(6.2428e-5, rel=1e-4)  # lb per mg/l ft3 (HRCH)
+    assert _factor("mass", 2, 60) == pytest.approx(1.0e-3, rel=1e-15)  # kg per mg/l m3 (HRCH)
+    assert _factor("areal_mass", 2, 60) * 10 == pytest.approx(2.241, rel=1e-3)  # tonnes/ha per ton/acre (HPERSED)
+
+
+def test_every_kind_has_an_si_unit():
+    assert UNITS == {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
+                     "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
+                     "areal_mass": "kg m-2", "areal_mass_rate": "kg m-2 s-1", "concentration": "kg m-3",
+                     "mass": "kg", "mass_rate": "kg s-1"}
+    for kind in UNITS:
+        assert _factor(kind, 1, 60) > 0 and _factor(kind, 2, 60) > 0

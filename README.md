@@ -13,7 +13,7 @@ states between windows and run it beside other models. Output stepped through th
 **hspf-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency, the U.S. Geological
 Survey or RESPEC.** It is named for HSPF so that people looking for that model can find it.
 
-**Status:** 0.1.1, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/),
+**Status:** 0.2.0, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/),
 [Zenodo](https://doi.org/10.5281/zenodo.25604520)), alpha: the interface may still change. It works with HSPF 12.5
 (RESPEC's tag 12.5.3.0), built by gfortran on Linux, macOS and Windows ([COMPATIBILITY.md](COMPATIBILITY.md)). What
 it has:
@@ -91,17 +91,20 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   volume, depth, outflow, inflow, precipitation and evaporation. Water quality: soil and outflow temperatures
   (PSTEMP, PWTGAS, IWTGAS) and a reach's water temperature and heat balance (HTRCH); land sediment (SEDMNT, SOLIDS)
   and a reach's sand, silt and clay (SEDTRN); dissolved oxygen and carbon dioxide in land outflows, and a reach's
-  dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores, a reach's water temperature and land
-  sediment storage can be set; fluxes are outputs, each a mean over HSPF's last time step (a reach's outflow rate at
-  the step's end has a name of its own).
-- **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`) can be set, so another
-  model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the inflow set from
-  the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
-- **Grids:** one per operation type, each operation a point, in the order HSPF runs them.
+  dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores (all but the canopy), a reach's water
+  temperature and land sediment storage can be set; fluxes are outputs, each a mean over HSPF's last time step (a
+  reach's outflow rate at the step's end has a name of its own).
+- **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`, or `EXTNL IVOL`) can be
+  set, so another model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the
+  inflow set from the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
+- **Grids:** one per operation type (0 PERLND, 1 IMPLND, 2 RCHRES), each operation a point, in the order HSPF runs
+  them, and grid 3 for the reach inflows that can be set, when the UCI has any.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
-- **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, and a time step that is
-  not a whole number of the ingroup's step.
+- **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, a time step that is not a
+  whole number of the ingroup's step, windows that end inside a day where a PERLND but the last uses HSPF's IHM ET
+  option (below), two EXT SOURCES entries from one WDM dataset into one reach's inflow, and a build made by an older
+  hspf-bmi.
 
 [examples/daily.py](examples/daily.py) steps RESPEC's TEST10 a day at a time and puts water into a lower zone on one
 day.
@@ -143,9 +146,9 @@ Two published USGS models were run the same way with `tools/check_real_model.py`
 runs 75 years at an hourly step: it was stepped daily over all 75 years and hourly over the first. The largest of the
 Cameron County, Texas models (71 operations, built with HSPF 12.5) was stepped daily and hourly over its two years.
 Each UCI writes the HBN records and warnings stock HSPF writes from the same inputs, byte for byte. WDM values differ
-only within WDM's own compression tolerance (1e-8). The lower valley reads the upper
-valley's outflow from the WDM file: over the 75 years, one hourly value moved by the tolerance changes two of its
-monthly totals by one bit. The Cameron County UCI runs as published.
+only within WDM's own compression tolerance (1e-8). The lower valley reads the upper valley's outflow from the WDM
+file: over the 75 years, one hourly value moved by the tolerance changes two of its monthly totals by one bit. The
+Cameron County UCI runs as published.
 
 Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`, `tests/test_inflows.py`,
 `tests/test_run_folders.py`):
@@ -154,9 +157,11 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
   units, and a reach's volume, depth and outflow (TEST10);
 - over each hourly step for four months of TEST10, every PERLND's, IMPLND's and reach's stores change by what its
   fluxes say, to single precision;
-- HSPF's internal units convert to SI exactly;
-- a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads
-  the entry's dataset; NaN gives the dataset back, and entries left alone change nothing, bit for bit;
+- HSPF's internal units convert to SI exactly, for every kind in both unit systems, and agree with HSPF's own print
+  factors;
+- a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads the
+  entry's dataset and through daily windows as well as hourly; NaN gives the dataset back, and entries left alone change
+  nothing, bit for bit;
 - every water quality variable equals what HSPF printed for it (`tests/test_quality.py`, TEST07 and TEST10 stepped
   hourly): states at each month's and the year's end, and fluxes summed over each month and the year, to half a unit
   of the last printed digit;
@@ -169,8 +174,8 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
 - each instance runs in a copy of its own, a run folder inside the model's folder is never copied into itself, and
   an instance dropped without `finalize` stops its HSPF.
 
-CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows (`tools/bmi_conformance.py`), and every variable name is checked against the
-pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
+CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows (`tools/bmi_conformance.py`), and every
+variable name is checked against the pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
 
 ## Build HSPF
 
@@ -194,7 +199,11 @@ uv run pytest
 The tests run RESPEC's standard test models from the downloaded source and skip without the build
 (`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about
 two minutes on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build
-directly over the same models at any window and writes a table of results.
+directly over the same models at any window and writes a table of results. `tests/test_real_model.py` runs the first
+year of the Salinas Valley model, stock and stepped daily, when `HSPFBMI_SALINAS` names a folder holding it
+([docs/real-models.md](docs/real-models.md)); it takes about a minute and a half. `tests/test_rules.py` checks the IHM
+window rule and the first-read check on stand-ins for HSPF, and `tests/test_check_real_model.py` the comparison
+tool's own logic; neither needs the build.
 
 ## Prior work
 

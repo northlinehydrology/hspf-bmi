@@ -1,28 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-24)
 
-- Reach inflows can be set. Each EXT SOURCES entry from a WDM file into a reach's `INFLOW IVOL` is a point of a new
-  grid 3, `boundary_water__volume_flow_rate` (m3 s-1): NaN while the entry gives its dataset's values, and a value
-  set holds from the next update until set again. The wrapper sets the entry's time series instruction (`A = 0`,
-  `B` = the inflow), which HSPF reads again at every inspan, as its own special actions do. `boundaries()` lists each
-  entry's reach and dataset.
-- bmi-tester runs on TEST10 with two such entries, so it covers the inflow grid too.
-- `initialize` refuses windows that end inside a day where any PERLND but the last to run uses HSPF's IHM
-  lower-zone ET option (VLE 2 or 3), whose daily ratio HSPF keeps outside each PERLND's state.
-- `initialize` gives an `HspfWarning` when the run's first WDM read starts before its dataset's data, from a
-  dataset with a longer step than the run's: HSPF's WDM library places that read's values early, so a stepped run
-  differs from the unbroken one. The check reads the dataset's label, not its values, and leaves HSPF's results
-  alone.
+Changes that need something of the user:
 
 - A reach's outflow, `channel_exit_water_x-section__volume_flow_rate`, is now HSPF's `ROVOL` over its last step, a
   mean like every other flux, so a reach's water balance closes. In 0.1.0 and 0.1.1 that name gave `RO`, the rate at
   the step's end, which is now `channel_exit_water_x-section__step-end_volume_flow_rate`.
-- Tests, as in the other wrappers: water balances through the BMI (every PERLND, IMPLND and reach, each hourly step
-  for four months of TEST10, worst residual 7e-8 of the terms), exact unit conversions, the version in every file
-  that names it, and the examples.
-- `examples/daily.py`: TEST10 a day at a time, with water put into a lower zone on one day.
-- The three HSPF defects found in the feasibility work, as draft issues for RESPEC in `docs/`.
+- Build HSPF again after upgrading (`hspf-bmi build`). The build's `osvmap.json` now records the format it was made
+  in, and `initialize` refuses a build made by an older hspf-bmi and says so, where 0.1.1's build failed with a bare
+  `KeyError`.
+
+New:
+
+- Reach inflows can be set. Each EXT SOURCES entry from a WDM file into a reach's `INFLOW IVOL` (or `EXTNL IVOL`, the
+  same input in HSPF's RCHRES `EXTNL` group, as TEST09 writes it) is a point of a new grid 3,
+  `boundary_water__volume_flow_rate` (m3 s-1): NaN while the entry gives its dataset's values, and a value set holds
+  from the next update until set again. The wrapper sets the entry's time series instruction (`A = 0`, `B` = the
+  inflow), which HSPF reads again at every inspan, as its own special actions do. `boundaries()` lists each entry's
+  reach and dataset. Two entries from one dataset into one reach are refused, since HSPF keeps the names of only the
+  last and the one to set can't be told apart; an entry into a reach with HYDR off is not an inflow, since HSPF
+  builds no instruction for it. Setting and reading inflows reads no state, so a loop that only sets inflows writes
+  no state dumps.
 - Water quality variables, 74 of them, each checked against what HSPF printed for TEST07 or TEST10
   (`tests/test_quality.py`):
   - PERLND soil temperatures (PSTEMP) and outflow temperatures and dissolved oxygen and carbon dioxide (PWTGAS);
@@ -35,27 +34,58 @@
   - each reach's dissolved oxygen and BOD and their inflow and outflow (OXRX), and its dissolved nitrate, ammonia,
     nitrite and orthophosphate and their inflow and outflow (NUTRX), in kg m-3 and kg s-1.
 - A reach's water temperature and PERLND and IMPLND sediment storage can be set.
-- HSPF's undefined value (-1.0E30) is read as NaN.
-- A section is on when its flag is above 0: OXFG and NUTFG of 2 (HSPF's low-water option) gave NaN before.
-- NaN set where a variable's section is off is accepted and writes nothing, so setting back what `get_value` gave
-  works in every model.
-- The build links `fortran/crintp.f`, which defines `COMMON /CRINTP/` at the largest of the three sizes RESPEC's
-  include files give it. Apple's linker (Xcode 15 and later) sized the block from the low 16 bits of each size and
-  gave it 129600 bytes of 1388000, so HSPF's time series interpreter wrote past its end, and TEST13 and TEST16
-  looped at their first special action. Every other standard test writes the same files as before.
-- TEST13 and TEST16, and the same started a day later, are in `tests/test_standard_models.py`: stock, unpaused,
-  daily and hourly (TEST13 hourly refused: its INDELT is a day). TEST16's daily and hourly `test16.wdm` differ from
-  the unbroken run's by less than 1e-8, from WDM's compression tolerance.
 - Optional HEC-DSS: `HSPFBMI_DSS=1 tools/build_hspf.sh` (or `hspf-bmi build`) links RESPEC's HSPDSS library and the
   HEC-DSS version 6 library in RESPEC's source, built with gfortran, and writes `dssdump`, which prints a DSS file's
   series. TEST12, TEST12 a day later and TEST14 then join the tests; TEST14's DSS series equal RESPEC's. CI runs
   each OS with and without it. Findings and the recommendation in docs/hecdss.md.
-- Two draft issues for RESPEC in `docs/`: `/CRINTP/`'s three sizes, and EVAPT zeroing only the first canopy
-  layer's `CEPE` (found by reading).
+- `initialize` refuses windows that end inside a day where any PERLND but the last to run uses HSPF's IHM
+  lower-zone ET option (VLE 2 or 3), whose daily ratio HSPF keeps outside each PERLND's state.
+- `initialize` gives an `HspfWarning` when the run's first WDM read starts before its dataset's data, from a
+  dataset with a longer step than the run's: HSPF's WDM library places that read's values early, so a stepped run
+  differs from the unbroken one. The check reads the dataset's label, not its values, and leaves HSPF's results
+  alone.
+- Published models: `tools/check_real_model.py` runs a model stock, with no pauses and through HspfBmi daily and
+  hourly, and compares every file it writes. USGS's Salinas Valley model (1,506 operations, 75 years hourly) and the
+  largest of its Cameron County, Texas models run through it (docs/real-models.md). `tests/test_real_model.py` runs
+  the Salinas model's first year when `HSPFBMI_SALINAS` names its folder.
+- `examples/daily.py`: TEST10 a day at a time, with water put into a lower zone on one day.
+- A nightly CI run: the tests on the locked dependencies and on the newest release of each, on Python 3.11 and 3.14,
+  and the Salinas model's first year from USGS's data release. Its badge is in the README.
+
+Fixes:
+
+- The build links `fortran/crintp.f`, which defines `COMMON /CRINTP/` at the largest of the three sizes RESPEC's
+  include files give it. Apple's linker (Xcode 15 and later) sized the block from the low 16 bits of each size and
+  gave it 129600 bytes of 1388000, so HSPF's time series interpreter wrote past its end, and TEST13 and TEST16
+  looped at their first special action. Every other standard test writes the same files as before. On macOS the
+  build fails if the linker leaves any COMMON block short (`tools/check_commons.py`).
 - START, END and INDELT are read from the columns HSPF reads them from, with HSPF's defaults for blank fields, so
   any character may separate a date's fields. UCIs that write `2022 01  1  1  0` and `INDELT  1: 0`, as USGS's
   Cameron County models do, were refused. An END of 00:00 is the end of that day, as HSPF takes it; it was read as
-  the day's start.
+  the day's start. The dates are GLOBAL's second line, as HSPF takes them, whatever the first says, and a date that
+  can't be read is a `ValueError`.
+- `set_value` refuses what HSPF can't take: unequal numbers of indices and values, indices out of range or given
+  twice, infinities, and values past HSPF's single precision in its own units. An infinite inflow, or one past
+  single precision, emptied every reach below it without an error.
+- `initialize` stops its HSPF when it raises after starting it, as at an `HspfWarning` made an error; the HSPF was
+  left running.
+- HSPF's undefined value (-1.0E30) is read as NaN.
+- A section is on when its flag is above 0: OXFG and NUTFG of 2 (HSPF's low-water option) gave NaN before.
+- NaN set where a variable's section is off is accepted and writes nothing, so setting back what `get_value` gave
+  works in every model.
+
+Tests and docs:
+
+- Tests, as in the other wrappers: water balances through the BMI (every PERLND, IMPLND and reach, each hourly step
+  for four months of TEST10, worst residual 7e-8 of the terms), exact unit conversions for every kind in both unit
+  systems, checked against HSPF's own print factors, the version in every file that names it, and the examples.
+- TEST13 and TEST16, and the same started a day later, are in `tests/test_standard_models.py`: stock, unpaused,
+  daily and hourly (TEST13 hourly refused: its INDELT is a day). TEST16's daily and hourly `test16.wdm` differ from
+  the unbroken run's by less than 1e-8, from WDM's compression tolerance.
+- bmi-tester runs on TEST10 with two inflow entries, so it covers the inflow grid too.
+- Five HSPF defects as draft issues for RESPEC in `docs/`: `/CRINTP/`'s three sizes, ETLZON's daily ratio kept
+  outside the OSV, WTGTVL's first read placed early, HPERPES testing `PEADFG(J)` with `J` unset, and EVAPT zeroing
+  only the first canopy layer's `CEPE` (the last two found by reading).
 
 ## 0.1.1 (2026-12-24)
 

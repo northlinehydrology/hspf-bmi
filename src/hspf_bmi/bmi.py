@@ -13,6 +13,7 @@ connections or time series, and changes no tables.
 
 from __future__ import annotations
 
+import calendar
 import os
 import re
 import shutil
@@ -40,6 +41,7 @@ TON_AC = 907.18474 / 4046.8564224  # kg m-2 per short ton per acre
 KCAL = 4186.8  # J per kcal (International Table calorie, which HSPF's BTU print factors match)
 RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m3 (HRCHHTR.FOR, HTPRT)
 UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
+F4_MAX = float(np.finfo(np.float32).max)  # the largest REAL HSPF can hold
 
 
 @dataclass(frozen=True)
@@ -178,9 +180,9 @@ SPECS = [
       for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
                       ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
 ]
-# A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL) can be set: HSPF builds one time
-# series instruction for each such entry and applies its linear transform A*x + B to every value it reads; setting
-# A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
+# A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL, or EXTNL IVOL) can be set: HSPF
+# builds one time series instruction for each such entry and applies its linear transform A*x + B to every value it
+# reads; setting A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
 BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_rate", True)
 # words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
 TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 3, 4, 5, 16, 135, 155
@@ -257,13 +259,22 @@ def _si(raw: np.ndarray, factor: float) -> float:
     return float(raw.sum()) * factor
 
 
+# The format tools/osvmap.py writes into a build's osvmap.json (its FORMAT, the same number). Builds made by hspf-bmi
+# 0.1.x carry none: their map lacks the water quality words and their hooks the inflows' instruction keys.
+BUILD_FORMAT = 2
+
+
 def _osvmap(hspf: Path) -> dict:
     import json
 
     path = hspf.parent.parent / "osvmap.json"
     if not path.exists():
         raise FileNotFoundError(f"no {path}: `hspf-bmi build` writes it beside the build")
-    return json.loads(path.read_text())
+    osv = json.loads(path.read_text())
+    if osv.get("format") != BUILD_FORMAT:
+        raise HspfError(f"the HSPF build at {path.parent} was made by an older hspf-bmi (format "
+                        f"{osv.get('format', 1)}, not {BUILD_FORMAT}): run `hspf-bmi build` again")
+    return osv
 
 
 # ---- the UCI: only what the wrapper must check; HSPF reads the file itself
@@ -311,28 +322,35 @@ def _uci_date(fields: list[int], end: bool) -> datetime:
     (HDATUT.FOR): STDATE takes month and day 0 as 1; ENDATE takes month 0 as 12, day 0 as the month's last and 00:00
     as 24:00, the end of the day."""
     yr, mo, dy, hr, mi = fields
+    which = "END" if end else "START"
+    if not yr:
+        raise ValueError(f"the UCI's {which} has no year (GLOBAL's second line, columns {36 if end else 11}-"
+                         f"{43 if end else 18})")
     if end:
         mo = mo or 12
         if hr == 0 and mi == 0:
             hr = 24
-        if 1 <= mo <= 12 and not dy:
-            dy = (datetime(yr + mo // 12, mo % 12 + 1, 1) - timedelta(days=1)).day
     else:
         mo, dy = mo or 1, dy or 1
     if not (0 <= hr <= (24 if end else 23) and 0 <= mi <= 59 and (hr < 24 or mi == 0)):
-        raise ValueError(f"can't read the UCI's {'END' if end else 'START'} time {hr:02d}:{mi:02d}")
+        raise ValueError(f"can't read the UCI's {which} time {hr:02d}:{mi:02d}")
     try:
+        if end and not dy and 1 <= mo <= 12:
+            dy = calendar.monthrange(yr, mo)[1]
         return datetime(yr, mo, dy) + timedelta(hours=hr, minutes=mi)
-    except ValueError:
-        raise ValueError(f"the UCI's {'END' if end else 'START'} {yr}/{mo}/{dy} is not a date") from None
+    except (ValueError, OverflowError):
+        raise ValueError(f"the UCI's {which} {yr}/{mo}/{dy} {hr:02d}:{mi:02d} is not a date") from None
 
 
 def read_uci(path: Path) -> dict:
     """START, END and the ingroups of a UCI file."""
     lines = _uci_lines(path)
-    line = next((ln for ln in _block(lines, "GLOBAL") if ln.split()[:1] == ["START"]), None)
-    if line is None:
-        raise ValueError(f"{path.name}: no START line in GLOBAL")
+    # GLOBLK takes GLOBAL's first line as the run's information and the next as its dates, whatever they say;
+    # HSPF's UCI reader skips blank and comment lines (GETUCI)
+    glob = [ln for ln in _block(lines, "GLOBAL") if ln.strip()]
+    if len(glob) < 2:
+        raise ValueError(f"{path.name}: GLOBAL has no line for START and END after the run's information")
+    line = glob[1]
     start = _uci_date(_columns(line, START_COLUMNS, "START"), False)
     end = _uci_date(_columns(line, END_COLUMNS, "END"), True)
     seq = _block(lines, "OPN SEQUENCE")
@@ -355,8 +373,8 @@ def read_uci(path: Path) -> dict:
 
 @dataclass(frozen=True)
 class Boundary:
-    """A reach inflow the UCI reads from a WDM file: one EXT SOURCES entry into ``RCHRES n INFLOW IVOL``, one point
-    of the inflow grid."""
+    """A reach inflow the UCI reads from a WDM file: one EXT SOURCES entry into ``RCHRES n INFLOW IVOL`` (or EXTNL
+    IVOL), one point of the inflow grid."""
 
     reach: Operation
     key: int  # HSPF's time series instruction for the entry
@@ -372,20 +390,37 @@ def _text(words: np.ndarray, first: int, n: int = 2) -> str:
 
 
 def find_boundaries(engine: Engine) -> list[Boundary]:
-    """Every EXT SOURCES entry from a WDM file into a reach's INFLOW IVOL, in HSPF's order. HSPF's own special
-    actions find an entry's instruction the same way (UPDMFT): by its source and target names."""
+    """Every EXT SOURCES entry from a WDM file into a reach's INFLOW IVOL, in HSPF's order. HSPF's RCHRES EXTNL group
+    lists IVOL too, the same input (RCHRESTS.SEQ; the instruction writes the same row), so an entry into EXTNL IVOL is
+    one as well. HSPF's own special actions find an entry's instruction the same way (UPDMFT): by its source and
+    target names."""
     found = []
     for index, op in enumerate(engine.operations, start=1):  # an instruction names its target by this index
         if op.optype != "RCHRES" or op.tsgkst <= 0:
             continue
+        unnamed, mine = [], []  # instructions HSPF left without names; this reach's entries
         for key in range(op.tsgkst, op.tsgknd + 1):
             w = engine.instruction(key)
             volcod = int(w[TS_VOLCOD - 1])
-            if (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
-                    and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) == "INFLOW"
+            if not _text(w, TS_SVOL):
+                unnamed.append(w)
+            elif (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
+                    and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) in ("INFLOW", "EXTNL")
                     and _text(w, TS_TMEMN) == "IVOL" and (volcod == 3 or volcod < 0)):
-                found.append(Boundary(op, key, _text(w, TS_SVOL), int(w[TS_SNUM - 1]), _text(w, TS_SMEMN),
-                                      (int(w[TS_LTRNFG - 1]), int(w[TS_A - 1]), int(w[TS_B - 1]))))
+                mine.append((Boundary(op, key, _text(w, TS_SVOL), int(w[TS_SNUM - 1]), _text(w, TS_SMEMN),
+                                      (int(w[TS_LTRNFG - 1]), int(w[TS_A - 1]), int(w[TS_B - 1]))),
+                             w))
+        # HSPF keeps the names of only the last of several entries from one dataset into one target (HRINTS.FOR,
+        # FINSTR). The others are the same instruction up to their factor (LTRNFG, A and B) and write the same
+        # row, so the entry to be set can't be told from them
+        same = np.ones(TS_A - 1, bool)
+        same[TS_LTRNFG - 1] = False
+        for b, w in mine:
+            if any((u[: TS_A - 1] == w[: TS_A - 1])[same].all() for u in unnamed):
+                raise ValueError(f"RCHRES {op.optno} reads {b.volume} dataset {b.dataset} into INFLOW IVOL in more "
+                                 "than one EXT SOURCES entry. HSPF keeps the names of only the last, so the entry to "
+                                 "be set can't be told from the others: give it a dataset of its own")
+        found += [b for b, _ in mine]
     return found
 
 
@@ -537,17 +572,23 @@ class HspfBmi(Bmi):
         except BaseException:
             engine.kill()
             raise
-        if first:
-            warnings.warn(f"{uci.name}: the run's first WDM read, {first[0]} dataset {first[1]}, starts before the "
-                          "dataset's data and has a longer step than the run's. HSPF's WDM library places that "
-                          "read's values early (docs/upstream-issue-wtgtvl-first-read.md): unbroken, its first 500; "
-                          "stepped, the first window's, so this run differs from HSPF's unbroken run. Start the run "
-                          "a step later, or extend the dataset back a step", HspfWarning, stacklevel=2)
         self._engine = engine
         _IN_USE.add(run_dir)
         # an instance dropped without finalize() stops its HSPF and frees its folder
         self._closer = weakref.finalize(self, _abandon, engine, run_dir)
-        self._define()
+        try:
+            if first:
+                warnings.warn(f"{uci.name}: the run's first WDM read, {first[0]} dataset {first[1]}, starts before "
+                              "the dataset's data and has a longer step than the run's. HSPF's WDM library places "
+                              "that read's values early (docs/upstream-issue-wtgtvl-first-read.md): unbroken, its "
+                              "first 500; stepped, the first window's, so this run differs from HSPF's unbroken run. "
+                              "Start the run a step later, or extend the dataset back a step", HspfWarning,
+                              stacklevel=2)
+            self._define()
+        except BaseException:  # a warning made an error, or a build that doesn't fit: leave nothing running
+            self._closer()
+            self._engine = None
+            raise
         self._stale, self._eager = True, False
 
     @staticmethod
@@ -638,7 +679,7 @@ class HspfBmi(Bmi):
     def _write(self) -> None:
         """Set values into HSPF's OSV before it goes on. Only values that changed since the pause are written, so
         setting a value back to what get_value gave leaves HSPF's state bit for bit as it was."""
-        if self._pending:
+        if any(self._vars[name].spec is not BOUNDARY for name in self._pending):  # inflows need no state
             self._fresh()
         for name, new in self._pending.items():
             var = self._vars[name]
@@ -780,7 +821,8 @@ class HspfBmi(Bmi):
 
     def _current(self, name: str) -> np.ndarray:
         var = self._var(name)
-        self._fresh()
+        if var.spec is not BOUNDARY:  # the inflows hold what was set; HSPF's state doesn't have them
+            self._fresh()
         return self._pending.get(name, var.value)
 
     def get_value_ptr(self, name: str) -> np.ndarray:
@@ -804,15 +846,28 @@ class HspfBmi(Bmi):
         var = self._var(name)
         if not var.spec.settable:
             raise ValueError(f"{name} is an output only")
-        inds = np.asarray(inds, dtype=int)
-        src = np.broadcast_to(np.asarray(src, dtype=float), inds.shape)
+        inds, src = np.asarray(inds).ravel(), np.asarray(src, dtype=float).ravel()
+        if len(inds) != len(src):
+            raise ValueError(f"{name}: {len(inds)} indices and {len(src)} values")
+        n = var.value.size
+        if len(inds) and (not np.issubdtype(inds.dtype, np.integer) or inds.min() < 0 or inds.max() >= n):
+            raise IndexError(f"{name}: indices must be whole numbers from 0 to {n - 1}")
+        if len(np.unique(inds)) != len(inds):
+            raise IndexError(f"{name}: an index is given more than once")
+        # NaN has a meaning (below); an infinity, or a value HSPF's REAL can't hold in HSPF's own units, has none
+        real = var.spec is BOUNDARY or self._osv[var.spec.optype][var.spec.word]["type"] != "DOUBLE PRECISION"
+        given = ~np.isnan(src)
+        native = np.abs(src[given] / var.factor[inds][given])
+        if np.isinf(src).any() or (real and np.any(native > F4_MAX)):
+            raise ValueError(f"{name}: values must be finite, and within HSPF's single precision in its own units")
         if var.spec is BOUNDARY and np.any(src < 0):
             raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach")
         # NaN, the value read there, is accepted where the section is off, and writes nothing
         off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")
-        self._fresh()
+        if var.spec is not BOUNDARY:
+            self._fresh()
         new = self._pending.get(name, var.value).copy()
         new[inds] = src
         self._pending[name] = new
