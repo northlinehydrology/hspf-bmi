@@ -4,11 +4,11 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Three of the 26 are on it.
+so most names here are new: built by the rules, not on the registry. Four of the 45 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
-operation, and likewise for IMPLND and RCHRES. A variable's value is NaN for an operation whose section (PWATER,
-IWATER or HYDR) is off in its ACTIVITY table. Every input is also an output.
+operation, and likewise for IMPLND and RCHRES. A variable's value is NaN for an operation whose section (the model
+variable column names it) is off in its ACTIVITY table. Every input is also an output.
 
 - **status:** `registry` if the name is in the registry's `names.txt` at commit `7f971e5`
   (`tests/data/csdms_names.txt`), else `new`.
@@ -23,6 +23,13 @@ IWATER or HYDR) is off in its ACTIVITY table. Every input is also an output.
   ET, so those names carry `land~pervious` or `land~impervious`; the soil, groundwater and canopy names are PERLND's
   alone. The canopy is the registry's `land_vegetation_canopy`; a reach's inflow and outflow are the registry's
   `channel_entrance_water_x-section` and `channel_exit_water_x-section`.
+- **Temperature and heat.** Temperatures are in degC, as in the other Northline wrappers. An outflow's temperature
+  is its water's, with direction on the object (`soil_interflow_water~outgoing__temperature`). Heat carried by
+  water through a reach's entrance or exit is an `energy_flow_rate` (W) of `heat` on that object, as the registry
+  writes sediment carried through it (`channel_exit_water_x-section_sediment~suspended__mass_flow_rate`). HTRCH's
+  heat balance components follow the registry's surface energy names: radiation as `radiation~incoming~shortwave`
+  and `radiation~net~longwave`, other heat as `heat~net~latent`, `heat~net~sensible` or the process it comes from
+  (`heat~precipitation`, `heat~net~conduction`), each an `energy_flux` (W m-2), positive into the water.
 
 `tests/test_standard_names.py` holds this table to the code: every name passes the CSN grammar, the table lists
 exactly the names the wrapper can return with their units and direction, and each status matches the registry.
@@ -55,3 +62,22 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `channel_entrance_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `IVOL` | inflow |
 | `channel_water__precipitation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `PRSUPY` | precipitation on the reach's surface |
 | `channel_water__evaporation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `VOLEV` | evaporation from the reach's surface |
+| `soil_layer~surface__temperature` | out | degC | new | `soil__temperature` | PERLND PSTEMP `SLTMP` | surface layer temperature |
+| `soil_layer~upper__temperature` | out | degC | new | `soil__temperature` | PERLND PSTEMP `ULTMP` | upper layer temperature |
+| `soil_layer~lower__temperature` | out | degC | new | `soil__temperature` | PERLND PSTEMP `LGTMP` | lower layer and groundwater temperature (HSPF keeps one for both) |
+| `land~pervious_surface_water~outgoing__temperature` | out | degC | new | `channel_water__temperature` | PERLND PWTGAS `SOTMP` | surface outflow temperature; NaN when there is no surface outflow |
+| `soil_interflow_water~outgoing__temperature` | out | degC | new | `channel_water__temperature` | PERLND PWTGAS `IOTMP` | interflow outflow temperature; NaN when there is no interflow outflow |
+| `groundwater_layer~active_water~outgoing__temperature` | out | degC | new | `channel_water__temperature` | PERLND PWTGAS `AOTMP` | active groundwater outflow temperature; NaN when there is no groundwater outflow |
+| `land~impervious_surface_water~outgoing__temperature` | out | degC | new | `channel_water__temperature` | IMPLND IWTGAS `SOTMP` | surface outflow temperature; NaN when there is no surface outflow |
+| `channel_water__temperature` | in, out | degC | registry | | RCHRES HTRCH `TW` | water temperature |
+| `channel_water__thermal_energy` | out | J | new | | RCHRES HTRCH `RHEAT` | heat stored in the reach's water, relative to 0 degC: TW times VOL |
+| `channel_entrance_water_x-section_heat__energy_flow_rate` | out | W | new | | RCHRES HTRCH `IHEAT` | heat carried in by inflow |
+| `channel_exit_water_x-section_heat__energy_flow_rate` | out | W | new | | RCHRES HTRCH `ROHEAT` | heat carried out by outflow, all exits |
+| `channel_water_heat~net__energy_flow_rate` | out | W | new | | RCHRES HTRCH `HTEXCH` | net heat gained from the atmosphere and the bed |
+| `channel_water_heat~net__energy_flux` | out | W m-2 | new | `land_surface_energy~net~total__energy_flux` | RCHRES HTRCH `QTOTAL` | net heat gained per unit surface area: the sum of the six components below |
+| `channel_water_surface_radiation~incoming~shortwave__absorbed_energy_flux` | out | W m-2 | new | `land_surface_radiation~incoming~shortwave__absorbed_energy_flux` | RCHRES HTRCH `QSOLAR` | solar radiation absorbed |
+| `channel_water_surface_radiation~net~longwave__energy_flux` | out | W m-2 | new | `land_surface_radiation~net~longwave__energy_flux` | RCHRES HTRCH `QLONGW` | net longwave radiation |
+| `channel_water_surface_heat~net~latent__energy_flux` | out | W m-2 | new | `sea_surface_water_heat~net~latent__energy_flux` | RCHRES HTRCH `QEVAP` | heat of evaporation (negative: a loss) |
+| `channel_water_surface_heat~net~sensible__energy_flux` | out | W m-2 | new | `sea_surface_water_heat~net~sensible__energy_flux` | RCHRES HTRCH `QCON` | conduction and convection with the air |
+| `channel_water_surface_heat~precipitation__energy_flux` | out | W m-2 | new | | RCHRES HTRCH `QPREC` | heat brought by precipitation on the surface |
+| `channel_bottom_water_heat~net~conduction__energy_flux` | out | W m-2 | new | `sea_bottom_water_heat~net__energy_flux` | RCHRES HTRCH `QBED` | conduction with the bed |

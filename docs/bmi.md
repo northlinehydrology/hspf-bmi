@@ -8,8 +8,9 @@ window and stops it at the window's end through HSPF's own external-coupling hoo
 hspf-bmi is a general wrapper. Coupled basin studies are one use of it; anyone driving HSPF from another program is
 another. So it exposes what the UCI already has and builds nothing for a particular use:
 
-- **Variables are the water states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**
-  (`docs/standard-names.md`). Stores can be set; fluxes are outputs.
+- **Variables are the states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**: water,
+  temperature and heat (`docs/standard-names.md` lists them by section). Water stores and a reach's water
+  temperature can be set; fluxes are outputs.
 - **It adds no operations, connections, time series or tables, and changes no parameters.** If a coupling needs
   something the UCI does not have (a reach inflow from another model, say), the user builds it into the UCI first.
 - **What it changes** is where HSPF's inspans end, and, when a value is set, that one word of the operation's state.
@@ -62,8 +63,16 @@ its end, without pausing, so that its output files are complete.
   before HSPF has computed a step, every flux is NaN.
 - **Units** are SI. HSPF keeps land water in inches in both unit systems, and RCHRES water in ft3, ft and ft3/s
   (English) or m3, m and m3/s (metric); the wrapper converts by each operation's UUNITS.
-- **Sections that are off.** A variable is NaN for an operation whose section (PWATER, IWATER or HYDR) is off, and
-  cannot be set there.
+- **Temperature and heat.** Temperatures are in degC: HSPF keeps PSTEMP's soil temperatures, PWTGAS's and IWTGAS's
+  outflow temperatures and HTRCH's water temperature in degrees C in both unit systems and converts to F only to
+  print (`HPERTMP.FOR`, `HPERGAS.FOR`, `HIMPGAS.FOR`, `HRCHHTR.FOR`). HTRCH keeps heat as temperature times volume,
+  relative to 0 degC (ft3 or m3 by UUNITS), and its heat balance components in kcal/m2 per interval; the wrapper
+  gives heat in J at HSPF's own 1000 kcal per degC m3 of water and 4186.8 J per kcal (the International Table
+  calorie, which HSPF's BTU print factors match). Heat flows are W and the components W m-2, positive into the water.
+- **Sections that are off.** A variable is NaN for an operation whose section is off in its ACTIVITY table (the
+  model variable column of `docs/standard-names.md` names the section), and cannot be set there.
+- **Undefined values.** HSPF gives an outflow temperature or concentration over an interval with no outflow its
+  undefined value, -1.0E30 (`HPERGAS.FOR`, `HIMPGAS.FOR`); the wrapper gives NaN.
 
 ## Setting values
 
@@ -71,7 +80,8 @@ A set value is written into the operation's OSV when HSPF goes on, before any op
 values that changed since the pause are written, so setting back what `get_value` gave leaves HSPF's state bit for
 bit as it was. A set writes that one value. Values HSPF derives from it keep the values they had at the pause until
 HSPF next computes them: setting a reach's volume does not by itself change its depth, surface area or the outflow
-HSPF starts the next step from.
+HSPF starts the next step from, and setting its water temperature does not change its stored heat (RHEAT, which HSPF
+recomputes as TW times VOL at the end of each step).
 
 `get_value_ptr` returns a read-only array the wrapper refreshes at each pause. HSPF's state lives in its own process,
 so writing through a pointer could not reach it, and is refused; a value set with `set_value` since the pause shows in

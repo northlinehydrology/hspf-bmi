@@ -96,18 +96,58 @@ SPECS = [
     Spec("channel_entrance_water_x-section__volume_flow_rate", "RCHRES", "IVOL", "volume_rate"),
     Spec("channel_water__precipitation_volume_flow_rate", "RCHRES", "PRSUPY", "volume_rate"),
     Spec("channel_water__evaporation_volume_flow_rate", "RCHRES", "VOLEV", "volume_rate"),
+    # PERLND, section PSTEMP: soil temperatures
+    Spec("soil_layer~surface__temperature", "PERLND", "SLTMP", "temperature", section="PSTEMP"),
+    Spec("soil_layer~upper__temperature", "PERLND", "ULTMP", "temperature", section="PSTEMP"),
+    Spec("soil_layer~lower__temperature", "PERLND", "LGTMP", "temperature", section="PSTEMP"),
+    # PERLND, section PWTGAS: outflow temperatures
+    Spec("land~pervious_surface_water~outgoing__temperature", "PERLND", "SOTMP", "temperature", section="PWTGAS"),
+    Spec("soil_interflow_water~outgoing__temperature", "PERLND", "IOTMP", "temperature", section="PWTGAS"),
+    Spec("groundwater_layer~active_water~outgoing__temperature", "PERLND", "AOTMP", "temperature",
+         section="PWTGAS"),
+    # IMPLND, section IWTGAS
+    Spec("land~impervious_surface_water~outgoing__temperature", "IMPLND", "SOTMP", "temperature", section="IWTGAS"),
+    # RCHRES, section HTRCH
+    Spec("channel_water__temperature", "RCHRES", "TW", "temperature", True, section="HTRCH"),
+    Spec("channel_water__thermal_energy", "RCHRES", "RHEAT", "heat", section="HTRCH"),
+    Spec("channel_entrance_water_x-section_heat__energy_flow_rate", "RCHRES", "IHEAT", "heat_rate",
+         section="HTRCH"),
+    Spec("channel_exit_water_x-section_heat__energy_flow_rate", "RCHRES", "ROHEAT", "heat_rate", section="HTRCH"),
+    Spec("channel_water_heat~net__energy_flow_rate", "RCHRES", "HTEXCH", "heat_rate", section="HTRCH"),
+    Spec("channel_water_heat~net__energy_flux", "RCHRES", "QTOTAL", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_radiation~incoming~shortwave__absorbed_energy_flux", "RCHRES", "QSOLAR",
+         "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_radiation~net~longwave__energy_flux", "RCHRES", "QLONGW", "energy_flux",
+         section="HTRCH"),
+    Spec("channel_water_surface_heat~net~latent__energy_flux", "RCHRES", "QEVAP", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_heat~net~sensible__energy_flux", "RCHRES", "QCON", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_heat~precipitation__energy_flux", "RCHRES", "QPREC", "energy_flux",
+         section="HTRCH"),
+    Spec("channel_bottom_water_heat~net~conduction__energy_flux", "RCHRES", "QBED", "energy_flux",
+         section="HTRCH"),
 ]
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
-         "flow": "m3 s-1"}
+         "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2"}
 GRIDS = ["PERLND", "IMPLND", "RCHRES"]
-FLUXES = {"depth_rate", "volume_rate", "flow"}  # NaN at time 0, before HSPF has computed a step
+# NaN at time 0, before HSPF has computed a step
+FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux"}
 
 
 def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     """SI per HSPF internal unit. HSPF converts a UCI's values to its internal units as it reads them: PERLND and
     IMPLND water is in inches in both unit systems (HPERWAT, HIMPWAT); RCHRES volumes are in ft3, depths in ft and
     flows in ft3/s when UUNITS is 1 (English), m3, m and m3/s when it is 2 (HRCHHYD). Fluxes in the OSV are totals
-    over HSPF's last interval, so a rate divides by the interval."""
+    over HSPF's last interval, so a rate divides by the interval.
+
+    Temperatures are in degrees C in both unit systems: PSTEMP's soil temperatures and PWTGAS's and IWTGAS's outflow
+    temperatures (HPERTMP.FOR "units are deg c", HPERGAS.FOR and HIMPGAS.FOR "deg. c"; each converts to deg F only
+    to print, TFACTA 1.8, TFACTB 32), and HTRCH's water temperature TW (HRCHHTR.FOR, HTPRT: SFACTA, SFACTB). HTRCH
+    keeps heat as temperature times volume, relative to 0 deg C: deg C ft3 (English) or deg C m3 (metric) for the
+    reach's store RHEAT and its inflow, outflow and exchange (HRCHHTR.FOR "kcal.vol/l", HTEXCH = DELTTW*VOL), which
+    HTPRT prints at 112.37 BTU per deg C ft3 or 1000 kcal per deg C m3; and kcal/m2 per interval for the heat
+    balance components QTOTAL to QBED in both unit systems (HTPRT's XFACTA: 0.369 BTU/ft2 per kcal/m2, or 1). The
+    wrapper turns kcal into J at 4186.8 J per kcal, the International Table calorie HSPF's BTU factors match, and
+    deg C m3 into J at 1000 kcal per deg C m3."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
     vol = CFS if english else 1.0
@@ -118,6 +158,10 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
         "volume": vol,
         "volume_rate": vol * per_s,
         "flow": vol,
+        "temperature": 1.0,
+        "heat": RHO_C * vol,
+        "heat_rate": RHO_C * vol * per_s,
+        "energy_flux": KCAL * per_s,
     }[kind]
 
 
