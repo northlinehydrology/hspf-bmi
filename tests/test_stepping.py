@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from hspf_bmi import HspfBmi
+from hspf_bmi.bmi import FLUXES, UNDEF, _word
 from hspf_bmi.outputs import compare_file
 
 SERIES = ("test10.d66", "test10.p94", "test10.p95")  # DISPLY and PLTGEN output: must be byte for byte
@@ -209,6 +210,42 @@ def test_value_pointers_are_read_only_and_current(config):
         m.finalize()
 
 
+def test_every_value_is_its_osv_words(config):
+    """Every variable is what its words in HSPF's OSV give, read one word at a time with getz, apart from the state
+    dump the BMI decodes: a layered store's words summed, in SI by the variable's factor, and NaN where its section
+    is off, where HSPF's value is undefined (-1.0E30) and for a flux before the first step. Checked bit for bit at
+    every day's end of ten days stepped hourly, with the variables read in a new order at each check, since the BMI
+    decodes each one only when it is asked for."""
+
+    def from_words(m, var, i, at_start):
+        if not var.active[i] or (at_start and var.spec.kind in FLUXES):
+            return np.nan
+        info = m._osv[var.spec.optype][var.spec.word]
+        w, op = _word(var.spec, info), var.ops[i]
+        if info["type"] == "DOUBLE PRECISION":
+            x = np.array([m._engine.get_word(*op.address(w + k)) for k in range(2)], "<u4").view("<f8")
+        else:
+            x = np.array([m._engine.get_word(*op.address(w + k)) for k in range(var.spec.layers)], "<u4")
+            x = x.view("<f4").astype(np.float64)
+        return np.nan if (x <= UNDEF).any() else float(x.sum()) * var.factor[i]
+
+    m = HspfBmi()
+    m.initialize(str(config(time_step=3600)))
+    rng = np.random.default_rng(0)
+    try:
+        names = m.get_output_var_names()
+        for hour in range(241):
+            if hour % 24 == 0:
+                for name in rng.permutation(names):
+                    var = m._vars[name]
+                    got = m.get_value(name, np.empty(var.value.size))
+                    want = [from_words(m, var, i, hour == 0) for i in range(var.value.size)]
+                    assert np.array_equal(got, want, equal_nan=True), (hour, name)
+            m.update()
+    finally:
+        m.finalize()
+
+
 def test_values_set_are_written_exactly(config):
     """A value set reaches HSPF's OSV bit for bit in HSPF's own type: a REAL store and RCHRES's DOUBLE PRECISION
     volume, read back from HSPF before it goes on."""
@@ -293,5 +330,5 @@ def test_a_build_from_an_older_hspf_bmi_is_refused(config, tmp_path):
     (old / "osvmap.json").write_text(json.dumps(osv))
     shutil.copy2(BUILD / "hspfmsg.wdm", old / "hspfmsg.wdm")
     m = HspfBmi()
-    with pytest.raises(HspfError, match=r"older hspf-bmi \(format 1, not 2\): run `hspf-bmi build` again"):
+    with pytest.raises(HspfError, match=r"older hspf-bmi \(format 1, not 3\): run `hspf-bmi build` again"):
         m.initialize(str(config(hspf=(old / "step" / "hspf").as_posix())))

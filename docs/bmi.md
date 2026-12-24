@@ -166,7 +166,12 @@ Left to the user:
 
 ## Cost of a pause
 
-The wrapper reads HSPF's state only when a value is asked for: a run stepped with nothing read writes no state at its
-pauses. A read copies every operation's whole state (its OSV) through a file in the run folder: TEST15 stepped hourly
-with a read at every pause (8,784 of them) took about 5 s, run included, on an Apple M-series Mac. Reading every hour of a large model for decades moves a lot of data; reading
-only selected words is a planned improvement.
+The wrapper reads HSPF's state only when a value is asked for: a run stepped with nothing read writes nothing at its
+pauses. At `initialize` it gives HSPF the OSV address of every word its variables use (the hooks' `want` command). A
+read has HSPF write only those words, through a file in the run folder (`gather`), and each variable is decoded from
+them when it is first asked for at that pause. Setting and reading reach inflows reads nothing from HSPF.
+
+TEST10 stepped hourly over its year (8,784 pauses) took 0.7 s with nothing read and 1.6 s with one variable read at
+every pause. Reading the whole OSV at each pause, as 0.2.0 did, took 9.9 s. On the Salinas Valley model's upper half
+(826 operations, `docs/real-models.md`) a read writes 42 kB in 0.3 ms; the whole OSV is 24 MB and took 24 ms. Both were
+timed on an Apple M-series Mac shared with other runs.

@@ -18,6 +18,8 @@ Protocol (each reply is one line starting ``@hspfbmi``):
     getz REC OFF      -> @hspfbmi val XXXXXXXX (the 32-bit word, hex)
     setz REC OFF HEX  -> @hspfbmi ok
     dump PATH         -> @hspfbmi ok (every operation's OSV to PATH)
+    want PATH         -> @hspfbmi ok (the OSV words gather writes: (REC, OFF) pairs of 32-bit integers in PATH)
+    gather PATH       -> @hspfbmi ok (those words now, in that order, to PATH)
     tsi KEY           -> @hspfbmi val XXXXXXXX ... (time series instruction KEY's 220 words)
     tsetz KEY W HEX   -> @hspfbmi ok (word W of instruction KEY)
     wdmstart KEY      -> @hspfbmi val RETCOD Y M D H M S (WDATIM: the start of the data of the dataset instruction
@@ -98,6 +100,7 @@ class Engine:
                 first = self._read("pause", "done")
             self.pause = self._pause(first)
             self.operations = self._ops()
+            self._layout()
         except BaseException:
             self.kill()  # no paused HSPF left behind without a handle
             raise
@@ -155,6 +158,20 @@ class Engine:
                 return ops
             ops.append(Operation(*(int(x) for x in w[1:7])))
 
+    def _layout(self) -> None:
+        """Where each operation's OSV starts in a dump (dump_flat), and the header the dump writes before it."""
+        self.starts, heads, i = {}, [], 0
+        for op in self.operations:
+            heads.append((i, (op.omcode, op.optno, op.osvkst, op.osvknd)))
+            self.starts[op] = i + 4
+            i += 4 + OSV_RECORD * (op.osvknd - op.osvkst + 1)
+        self._dump_words = i
+        self._first = np.array(list(self.starts.values()), dtype=np.intp)
+        self._first_rec = np.array([op.osvkst for op in self.starts], dtype=np.intp)
+        self._wanted = 0
+        self._head_at = np.array([h + k for h, _ in heads for k in range(4)], dtype=np.intp)
+        self._head_is = np.array([w for _, head in heads for w in head], dtype="<i4")
+
     # ---- commands at a pause
 
     @property
@@ -198,21 +215,46 @@ class Engine:
         w = self._read("val")
         return int(w[1]), tuple(int(x) for x in w[2:8])
 
-    def dump(self) -> dict[Operation, np.ndarray]:
-        """Every operation's OSV now, as 32-bit words (index = OSV word - 1)."""
+    def dump_flat(self) -> np.ndarray:
+        """Every operation's OSV now, as one array of 32-bit words: operation ``op``'s OSV word w (1-based) is at
+        ``starts[op] + w - 1``."""
         path = self.run_dir / ".hspf-bmi-osv.bin"
         self._send(f"dump {path}")
         self._read("ok")
         raw = np.fromfile(path, dtype="<i4")
-        out, i = {}, 0
-        for op in self.operations:
-            head = tuple(int(x) for x in raw[i : i + 4])
-            if head != (op.omcode, op.optno, op.osvkst, op.osvknd):
-                raise HspfError(f"OSV dump out of step at {op}: {head}")
-            n = OSV_RECORD * (op.osvknd - op.osvkst + 1)
-            out[op] = raw[i + 4 : i + 4 + n].copy()
-            i += 4 + n
-        return out
+        if raw.size != self._dump_words or not np.array_equal(raw[self._head_at], self._head_is):
+            raise HspfError(f"OSV dump out of step: {raw.size} words, {self._dump_words} expected")
+        return raw
+
+    def addresses(self, flat: np.ndarray) -> np.ndarray:
+        """(record, offset) for getz, setz and want, for each position in a dump (dump_flat), as an (n, 2) array."""
+        flat = np.asarray(flat, dtype=np.intp)
+        k = np.searchsorted(self._first, flat, side="right") - 1
+        w = flat - self._first[k]  # the word in its operation's OSV, from 0
+        return np.stack([self._first_rec[k] + w // OSV_RECORD, w % OSV_RECORD + 1], axis=1)
+
+    def want(self, flat: np.ndarray) -> None:
+        """Name the words gather() gives: positions in a dump (dump_flat)."""
+        path = self.run_dir / ".hspf-bmi-want.bin"
+        self.addresses(flat).astype("<i4").tofile(path)
+        self._send(f"want {path}")
+        self._read("ok")
+        self._wanted = len(flat)
+
+    def gather(self) -> np.ndarray:
+        """The words want() named, now, in its order, as 32-bit words: a dump of only what is read."""
+        path = self.run_dir / ".hspf-bmi-gather.bin"
+        self._send(f"gather {path}")
+        self._read("ok")
+        raw = np.fromfile(path, dtype="<i4")
+        if raw.size != self._wanted:
+            raise HspfError(f"gather gave {raw.size} words, {self._wanted} expected")
+        return raw
+
+    def dump(self) -> dict[Operation, np.ndarray]:
+        """Every operation's OSV now, as 32-bit words (index = OSV word - 1)."""
+        raw = self.dump_flat()
+        return {op: raw[i : i + OSV_RECORD * (op.osvknd - op.osvkst + 1)].copy() for op, i in self.starts.items()}
 
     def kill(self) -> None:
         """Stop HSPF at once, without letting it finish its run (for a run that is being abandoned)."""
