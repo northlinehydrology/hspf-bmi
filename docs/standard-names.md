@@ -4,7 +4,7 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Seven of the 86 are on it.
+so most names here are new: built by the rules, not on the registry. Seven of the 100 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES. A variable's value is NaN for an operation whose section (the model
@@ -40,7 +40,10 @@ variable column names it) is off in its ACTIVITY table. Every input is also an o
   (`carbon-dioxide-as-carbon`, `nitrate-as-nitrogen`) and its kind after `~` (`oxygen~dissolved`), as in
   swatplus-bmi. A substance carried by an outflow is a part of that outflow's water
   (`soil_interflow_water~outgoing_oxygen~dissolved`). Concentrations are `mass_concentration` (kg m-3) and amounts
-  carried through a reach's entrance or exit are `mass_flow_rate` (kg s-1).
+  carried through a reach's entrance or exit are `mass_flow_rate` (kg s-1). HSPF's total ammonia (TAM) is
+  `ammonia-as-nitrogen~total`, its un-ionized part (NH3) `ammonia-as-nitrogen~un-ionized` and its ionized part (NH4)
+  `ammonium-as-nitrogen`, the name swatplus-bmi uses for ammonium. HSPF's PO4 is dissolved orthophosphate,
+  `orthophosphate-as-phosphorus`.
 
 `tests/test_standard_names.py` holds this table to the code: every name passes the CSN grammar, the table lists
 exactly the names the wrapper can return with their units and direction, and each status matches the registry.
@@ -133,3 +136,17 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `channel_entrance_water_x-section_biochemical-oxygen-demand__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES OXRX `IBOD` | BOD carried in |
 | `channel_exit_water_x-section_oxygen~dissolved__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES OXRX `RODOX` | dissolved oxygen carried out, all exits |
 | `channel_exit_water_x-section_biochemical-oxygen-demand__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES OXRX `ROBOD` | BOD carried out, all exits |
+| `channel_water_nitrate-as-nitrogen__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES NUTRX `NO3` | dissolved nitrate as N |
+| `channel_water_ammonia-as-nitrogen~total__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES NUTRX `TAM` | dissolved total ammonia as N; NaN where TAMFG is off |
+| `channel_water_ammonium-as-nitrogen__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES NUTRX `NH4` | dissolved ionized ammonia (ammonium) as N; NaN where TAMFG is off |
+| `channel_water_ammonia-as-nitrogen~un-ionized__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES NUTRX `NH3` | dissolved un-ionized ammonia as N; NaN where TAMFG is off |
+| `channel_water_nitrite-as-nitrogen__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES NUTRX `NO2` | dissolved nitrite as N; NaN where NO2FG is off |
+| `channel_water_orthophosphate-as-phosphorus__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES NUTRX `PO4` | dissolved orthophosphate as P; NaN where PO4FG is off |
+| `channel_entrance_water_x-section_nitrate-as-nitrogen__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `INO3` | dissolved nitrate as N carried in |
+| `channel_entrance_water_x-section_ammonia-as-nitrogen~total__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `ITAM` | dissolved total ammonia as N carried in; NaN where TAMFG is off |
+| `channel_entrance_water_x-section_nitrite-as-nitrogen__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `INO2` | dissolved nitrite as N carried in; NaN where NO2FG is off |
+| `channel_entrance_water_x-section_orthophosphate-as-phosphorus__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `IPO4` | dissolved orthophosphate as P carried in; NaN where PO4FG is off |
+| `channel_exit_water_x-section_nitrate-as-nitrogen__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `RONO3` | dissolved nitrate as N carried out, all exits |
+| `channel_exit_water_x-section_ammonia-as-nitrogen~total__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `ROTAM` | dissolved total ammonia as N carried out, all exits; NaN where TAMFG is off |
+| `channel_exit_water_x-section_nitrite-as-nitrogen__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `RONO2` | dissolved nitrite as N carried out, all exits; NaN where NO2FG is off |
+| `channel_exit_water_x-section_orthophosphate-as-phosphorus__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `ROPO4` | dissolved orthophosphate as P carried out, all exits; NaN where PO4FG is off |

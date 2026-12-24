@@ -9,9 +9,9 @@ hspf-bmi is a general wrapper. Coupled basin studies are one use of it; anyone d
 another. So it exposes what the UCI already has and builds nothing for a particular use:
 
 - **Variables are the states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**: water,
-  temperature and heat, sediment, and dissolved oxygen, carbon dioxide and BOD (`docs/standard-names.md` lists them
-  by section). Water stores, a reach's water
-  temperature and land sediment storage can be set; fluxes are outputs.
+  temperature and heat, sediment, dissolved oxygen, carbon dioxide and BOD, and dissolved nutrients
+  (`docs/standard-names.md` lists them by section). Water stores, a reach's water temperature and land sediment
+  storage can be set; fluxes are outputs.
 - **It adds no operations, connections, time series or tables, and changes no parameters.** If a coupling needs
   something the UCI does not have (a reach inflow from another model, say), the user builds it into the UCI first.
 - **What it changes** is where HSPF's inspans end, and, when a value is set, that one word of the operation's state.
@@ -77,14 +77,16 @@ its end, without pausing, so that its output files are complete.
   (`HPERSED.FOR`, SDPRT), so the word read at a pause after a report is not the interval's value. Its washoff and
   scour, which add up to it, are both variables.
 - **Dissolved substances.** HSPF keeps concentrations in mg/l in both unit systems: dissolved oxygen and carbon
-  dioxide (as carbon) in land outflows (`HPERGAS.FOR`, `HIMPGAS.FOR`) and a reach's dissolved oxygen and BOD
-  (`HRCHOXR.FOR`). A reach's inflows and outflows of them are mg/l times its volume over the interval, printed at
+  dioxide (as carbon) in land outflows (`HPERGAS.FOR`, `HIMPGAS.FOR`), a reach's dissolved oxygen and BOD
+  (`HRCHOXR.FOR`) and its dissolved nitrate, ammonia and nitrite as N and orthophosphate as P (`HRCHNUT.FOR`). A reach's inflows and outflows of them are mg/l times its volume over the interval, printed at
   6.2428E-05 lb or 1.0E-03 kg per unit (`HRCH.FOR`). The wrapper gives kg m-3 and kg s-1.
 - **Sections that are off.** A variable is NaN for an operation whose section is off in its ACTIVITY table (the
-  model variable column of `docs/standard-names.md` names the section), and cannot be set there: a finite value
-  set there is refused, and NaN, the value read there, is accepted and writes nothing.
-- **Undefined values.** HSPF gives an outflow temperature or concentration over an interval with no outflow its
-  undefined value, -1.0E30 (`HPERGAS.FOR`, `HIMPGAS.FOR`); the wrapper gives NaN.
+  model variable column of `docs/standard-names.md` names the section; NUTRX's ammonia, nitrite and phosphate also
+  need TAMFG, NO2FG or PO4FG on), and cannot be set there: a finite value set there is refused, and NaN, the value
+  read there, is accepted and writes nothing.
+- **Undefined values.** HSPF gives its undefined value, -1.0E30, to a land outflow's temperature or concentration
+  over an interval with no outflow (`HPERGAS.FOR`, `HIMPGAS.FOR`) and to a reach's concentrations when it goes dry
+  (`HRCHUT.FOR`, ADVECT); the wrapper gives NaN.
 
 ## Setting values
 

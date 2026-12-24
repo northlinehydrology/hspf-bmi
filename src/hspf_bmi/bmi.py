@@ -164,6 +164,16 @@ SPECS = [
     *[Spec(f"channel_{end}_water_x-section_{c}__mass_flow_rate", "RCHRES", f"{io}{w}", "mass_rate", section="OXRX")
       for end, io in (("entrance", "I"), ("exit", "RO"))
       for c, w in (("oxygen~dissolved", "DOX"), ("biochemical-oxygen-demand", "BOD"))],
+    # RCHRES, section NUTRX, dissolved: ammonia, nitrite and phosphate only where TAMFG, NO2FG and PO4FG are on
+    *[Spec(f"channel_water_{c}__mass_concentration", "RCHRES", w, "concentration", section="NUTRX", option=o)
+      for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
+                      ("ammonium-as-nitrogen", "NH4", "TAMFG"), ("ammonia-as-nitrogen~un-ionized", "NH3", "TAMFG"),
+                      ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
+    *[Spec(f"channel_{end}_water_x-section_{c}__mass_flow_rate", "RCHRES", f"{io}{w}", "mass_rate", section="NUTRX",
+           option=o)
+      for end, io in (("entrance", "I"), ("exit", "RO"))
+      for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
+                      ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
 ]
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
          "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
@@ -197,7 +207,8 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     inflow, deposition and outflow (HRCHSED.FOR "(mg/l)*ft3 or (mg/l)*m3", printed at 3.121E-08 tons or 1.0E-06
     tonnes per unit), and its bed depth BEDDEP in ft or m. OXRX's dissolved oxygen and BOD are the same: mg/l, and
     inflow and outflow in mg/l times volume (HRCHOXR.FOR; printed at 6.2428E-05 lb or 1.0E-03 kg per unit, HRCH.FOR).
-    Dissolved oxygen and carbon dioxide in land outflows are mg/l in both systems (HPERGAS.FOR, HIMPGAS.FOR)."""
+    Dissolved oxygen and carbon dioxide in land outflows are mg/l in both systems (HPERGAS.FOR, HIMPGAS.FOR).
+    NUTRX's dissolved nutrients are as OXRX's (HRCHNUT.FOR, printed by the same factors)."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
     vol = CFS if english else 1.0

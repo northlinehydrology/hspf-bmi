@@ -483,3 +483,65 @@ def test_a_section_flag_of_2_is_on(prepared, tmp_path):
         assert (np.isfinite(dox) == (volume > 0)).all() and (volume > 0).sum() == 4
     finally:
         m.finalize()
+
+
+# ---- nutrients
+
+def test_reach_nutrients_are_hspfs_own(test10):
+    """Each reach's dissolved nitrate, total ammonia (and its ionized and un-ionized parts), nitrite and
+    orthophosphate at each month's and the year's end (mg/l as N or P), and their inflow and outflow over each month
+    and the year (lb, at 6.2428E-05 lb per mg/l ft3), are what HSPF printed (NUTRX)."""
+    run, out = test10
+    heads = ["TOTAL AMMONIA(TAM-N)", "NITRITE(NO2-N)", "NITRATE(NO3-N)", "ORTHO-PHOSPHATE(PO4-P)"]
+    # substance: (its heading, concentration label, inflow label, outflow label or None for the OUTFLOW lines)
+    labels = {"ammonia-as-nitrogen~total": (heads[0], "DISSOLVED CONCENTRATION  (MG/L)", "INFLOW OF DISSOLVED TAM",
+                                            "TOTAL OUTFLOW OF DISSOLVED TAM"),
+              "nitrite-as-nitrogen": (heads[1], "CONCENTRATION  (MG/L)", "INFLOW", None),
+              "nitrate-as-nitrogen": (heads[2], "CONCENTRATION  (MG/L)", "INFLOW", None),
+              "orthophosphate-as-phosphorus": (heads[3], "DISSOLVED CONCENTRATION  (MG/L)", "INFLOW OF DISSOLVED PO4",
+                                               "TOTAL OUTFLOW OF DISSOLVED PO4")}
+    checked = 0
+    for reach in range(1, 6):
+        for period, page in pages(out, "REACH/MIXED-RESERVOIR", reach).items():
+            block = section(page, "NUTRX")
+            for c, (head, conc, inflow, out_label) in labels.items():
+                k = heads.index(head)
+                sub = part(block, head, heads[k + 1] if k + 1 < len(heads) else None)
+                got = row(sub, conc)
+                value = run.at_end(f"channel_water_{c}__mass_concentration", period, reach)
+                assert matches(value * 1.0e3, got[0]), (reach, period, c)
+                if c == "ammonia-as-nitrogen~total":
+                    for i, ion in ((1, "ammonium-as-nitrogen"), (2, "ammonia-as-nitrogen~un-ionized")):
+                        value = run.at_end(f"channel_water_{ion}__mass_concentration", period, reach)
+                        assert matches(value * 1.0e3, got[i]), (reach, period, ion)
+                value = run.total(f"channel_entrance_water_x-section_{c}__mass_flow_rate", period, reach)
+                assert matches(value * LB, row(sub, inflow)[0], TOTAL), (reach, period, c)
+                value = run.total(f"channel_exit_water_x-section_{c}__mass_flow_rate", period, reach)
+                assert matches(value * LB, row(sub, out_label)[0] if out_label else outflow(sub), TOTAL), (reach, c)
+                checked += 1
+    assert checked == 4 * (13 + 4)
+
+
+def test_a_nutrient_whose_flag_is_off_is_nan(prepared, tmp_path):
+    """Nitrite is NaN in reaches 4 and 5 when NO2FG is off there, while nitrate, ammonia and orthophosphate, whose
+    flags are on, have values. (HSPF refuses PO4FG off with PLANK on, as TEST10 has it: HRCHPLK.FOR.)"""
+    shutil.copytree(prepared, tmp_path / "model")
+    uci = tmp_path / "model" / "TEST10.UCI"
+    text = uci.read_text()
+    old = "    1    5    1    1    1    1    1    0    0\n"
+    assert text.count(old) == 1
+    uci.write_text(text.replace(old, "    1    3    1    1    1    1    1    0    0\n"
+                                     "    4    5    1    0    1    1    1    0    0\n"))
+    m = HspfBmi()
+    m.initialize(str(configure(tmp_path / "model", "TEST10.UCI", tmp_path / "run", 86400)))
+    try:
+        m.update()
+        value = {c: m.get_value(f"channel_water_{c}__mass_concentration", np.empty(5))
+                 for c in ("nitrate-as-nitrogen", "ammonia-as-nitrogen~total", "nitrite-as-nitrogen",
+                           "orthophosphate-as-phosphorus")}
+        empty = np.array([False, False, True, False, False])  # reach 3 is empty after the first day
+        for c in ("nitrate-as-nitrogen", "ammonia-as-nitrogen~total", "orthophosphate-as-phosphorus"):
+            assert (np.isnan(value[c]) == empty).all(), c
+        assert (np.isnan(value["nitrite-as-nitrogen"]) == (empty | [False, False, False, True, True])).all()
+    finally:
+        m.finalize()
