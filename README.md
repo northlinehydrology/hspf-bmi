@@ -137,10 +137,11 @@ TEST07 and TEST08 print a different set of repeated warnings when stepped; their
 lists every file allowed to differ, so any other change fails it.
 
 Two published USGS models were run the same way with `tools/check_real_model.py`
-([docs/real-models.md](docs/real-models.md)): the Salinas Valley Watershed Model (1,506 operations in two UCIs, 75
-years hourly) and the largest of the Cameron County, Texas models (71 operations, two years hourly, built with HSPF
-12.5). Daily and hourly, each UCI writes the HBN records and warnings stock HSPF writes from the same inputs, byte for
-byte, and WDM values differ only within WDM's own compression tolerance (1e-8). The lower valley reads the upper
+([docs/real-models.md](docs/real-models.md)). The Salinas Valley Watershed Model has 1,506 operations in two UCIs and
+runs 75 years at an hourly step: it was stepped daily over all 75 years and hourly over the first. The largest of the
+Cameron County, Texas models (71 operations, built with HSPF 12.5) was stepped daily and hourly over its two years.
+Each UCI writes the HBN records and warnings stock HSPF writes from the same inputs, byte for byte. WDM values differ
+only within WDM's own compression tolerance (1e-8). The lower valley reads the upper
 valley's outflow from the WDM file: over the 75 years, one hourly value moved by the tolerance changes two of its
 monthly totals by one bit. The wrapper can't yet read the Cameron County UCIs' dates and step, so a copy with those
 two lines rewritten was run.
