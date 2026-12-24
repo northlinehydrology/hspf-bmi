@@ -73,7 +73,11 @@ for d in $LIBS; do
     inc="-I$S/$d -I$S/HSPF125 -I$S/ADWDM -I$S/UTIL -I$S/AIDE -J $B/obj/$d"
     if ! $FC $FFLAGS $inc -c "$f" -o "$o" 2> "$o.err"; then
       # argument-shape mismatches gfortran accepts only under -std=legacy
-      $FC $FFLAGS -std=legacy $inc -c "$f" -o "$o" 2> "$o.err"
+      if ! $FC $FFLAGS -std=legacy $inc -c "$f" -o "$o" 2> "$o.err"; then
+        echo "failed to compile $d/$b:" >&2
+        cat "$o.err" >&2
+        exit 1
+      fi
       echo "  -std=legacy: $d/$b"
     fi
   done
