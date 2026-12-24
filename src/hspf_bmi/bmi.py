@@ -251,14 +251,6 @@ def _word(spec: Spec, info: dict) -> int:
     return info["word"] + spec.index * (2 if info["type"] == "DOUBLE PRECISION" else 1)
 
 
-def _si(raw: np.ndarray, factor: float) -> float:
-    """HSPF's words (summed, for a layered store) in SI; NaN for HSPF's undefined value, -1.0E30, which it gives an
-    outflow temperature or concentration over an interval with no outflow (HPERGAS.FOR, HIMPGAS.FOR)."""
-    if (raw <= UNDEF).any():
-        return np.nan
-    return float(raw.sum()) * factor
-
-
 # The format tools/osvmap.py writes into a build's osvmap.json (its FORMAT, the same number). Builds made by hspf-bmi
 # 0.1.x carry none: their map lacks the water quality words and their hooks the inflows' instruction keys.
 BUILD_FORMAT = 2
@@ -492,6 +484,8 @@ class _Var:
     ops: list[Operation] = field(default_factory=list)
     factor: np.ndarray | None = None
     active: np.ndarray | None = None
+    idx: np.ndarray | None = None  # each operation's words in a flat OSV dump (Engine.dump_flat), one row per operation
+    double: bool = False  # the words are a DOUBLE PRECISION value, low word first
 
 
 class HspfBmi(Bmi):
@@ -515,7 +509,11 @@ class HspfBmi(Bmi):
         self._grids: list[list[Operation]] = []
         self._pending: dict[str, np.ndarray] = {}
         self._boundaries: list[Boundary] = []
-        self._stale, self._eager = False, False
+        self._stale = False
+        self._raw: np.ndarray | None = None  # HSPF's OSV at this pause (Engine.dump_flat)
+        self._at_start = False
+        self._decoded: set[str] = set()  # variables decoded from _raw
+        self._held: set[str] = set()  # variables someone holds a get_value_ptr array of
 
     # ---- setup
 
@@ -589,7 +587,7 @@ class HspfBmi(Bmi):
             self._closer()
             self._engine = None
             raise
-        self._stale, self._eager = True, False
+        self._stale, self._held = True, set()
 
     @staticmethod
     def _make_run_dir(run_dir: Path, model: Path) -> Path:
@@ -634,7 +632,15 @@ class HspfBmi(Bmi):
             # option (HRCH.FOR, HRCHOXR.FOR); an option flag sits inside its section's part of the OSV, so it is read
             # only if the section is on
             active = np.array([all(f <= len(state[op]) and state[op][f - 1] > 0 for f in flags) for op in members])
-            self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active)
+            info = words[spec.word]
+            double = info["type"] == "DOUBLE PRECISION"
+            w, k = _word(spec, info) - 1, 2 if double else spec.layers
+            if any(a and w + k > len(state[op]) for op, a in zip(members, active)):
+                raise HspfError(f"{spec.name}: {spec.word} is past the OSV of an operation whose section is on")
+            starts = self._engine.starts
+            idx = np.array([[starts[op] + w + j if a else 0 for j in range(k)] for op, a in zip(members, active)],
+                           dtype=np.intp)
+            self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active, idx, double)
         self._boundaries = find_boundaries(self._engine)
         if self._boundaries:
             reaches = [b.reach for b in self._boundaries]
@@ -651,44 +657,55 @@ class HspfBmi(Bmi):
                 for b in self._boundaries]
 
     def _fresh(self) -> None:
-        """Read HSPF's state if it has run since the last read. Reading is put off until a value is asked for, so
-        a run nobody reads between pauses writes no state dumps."""
+        """Dump HSPF's state if it has run since the last dump. Dumping is put off until a value is asked for, so a
+        run nobody reads between pauses writes no state dumps; each variable is decoded only when it is asked for."""
         if self._stale:
-            self._read()
+            self._raw = self._engine.dump_flat()
+            self._at_start = self._engine.pause.time == self._start
+            self._decoded.clear()
             self._stale = False
 
-    def _read(self) -> None:
-        """Every variable's value from HSPF's OSV at this pause. Fluxes are NaN at time 0, before HSPF has computed
-        a step."""
-        state = self._engine.dump()
-        at_start = self._engine.pause.time == self._start
-        for var in self._vars.values():
-            if var.spec is BOUNDARY:  # set by the caller; not in the OSV
-                continue
-            info = self._osv[var.spec.optype][var.spec.word]
-            w = _word(var.spec, info) - 1
-            for i, op in enumerate(var.ops):
-                words = state[op]
-                if not var.active[i] or (at_start and var.spec.kind in FLUXES):
-                    var.value[i] = np.nan
-                elif info["type"] == "DOUBLE PRECISION":
-                    var.value[i] = _si(words[w : w + 2].view("<f8"), var.factor[i])
-                else:
-                    var.value[i] = _si(words[w : w + var.spec.layers].view("<f4").astype(np.float64), var.factor[i])
+    def _value(self, var: _Var) -> np.ndarray:
+        """A variable's values at this pause, as HSPF has them (values set since are in _pending)."""
+        if var.spec is BOUNDARY:  # set by the caller; HSPF's state doesn't have it, so nothing is dumped
+            return var.value
+        self._fresh()
+        if var.spec.name not in self._decoded:
+            self._decode(var)
+            self._decoded.add(var.spec.name)
+        return var.value
+
+    def _decode(self, var: _Var) -> None:
+        """A variable's values from the dump, in SI, into var.value in place (get_value_ptr's arrays are views of
+        it). A layered store's words are summed. NaN where its section is off; for HSPF's undefined value, -1.0E30,
+        which it gives an outflow temperature or concentration over an interval with no outflow (HPERGAS.FOR,
+        HIMPGAS.FOR); and for a flux at time 0, before HSPF has computed a step."""
+        if self._at_start and var.spec.kind in FLUXES:
+            var.value[:] = np.nan
+            return
+        words = self._raw[var.idx]
+        if var.double:
+            native = words.view("<f8")[:, 0]
+            undef = native <= UNDEF
+        else:
+            f = words.view("<f4").astype(np.float64)
+            undef = (f <= UNDEF).any(axis=1)
+            native = f.sum(axis=1)
+        var.value[:] = native * var.factor
+        var.value[undef | ~var.active] = np.nan
 
     def _write(self) -> None:
         """Set values into HSPF's OSV before it goes on. Only values that changed since the pause are written, so
         setting a value back to what get_value gave leaves HSPF's state bit for bit as it was."""
-        if any(self._vars[name].spec is not BOUNDARY for name in self._pending):  # inflows need no state
-            self._fresh()
         for name, new in self._pending.items():
             var = self._vars[name]
             if var.spec is BOUNDARY:
                 self._write_boundaries(var, new)
                 continue
             info = self._osv[var.spec.optype][var.spec.word]
+            old = self._value(var)
             for i, op in enumerate(var.ops):
-                if not np.isfinite(new[i]) or new[i] == var.value[i]:
+                if not np.isfinite(new[i]) or new[i] == old[i]:
                     continue
                 native = new[i] / var.factor[i]
                 w = _word(var.spec, info)
@@ -723,8 +740,8 @@ class HspfBmi(Bmi):
         self._write()
         self._engine.go()
         self._stale = True
-        if self._eager:  # someone holds a get_value_ptr array: keep it current
-            self._fresh()
+        for name in self._held:  # someone holds a get_value_ptr array: keep it current
+            self._value(self._vars[name])
 
     def update_until(self, time: float) -> None:
         self._check_open()
@@ -821,17 +838,14 @@ class HspfBmi(Bmi):
 
     def _current(self, name: str) -> np.ndarray:
         var = self._var(name)
-        if var.spec is not BOUNDARY:  # the inflows hold what was set; HSPF's state doesn't have them
-            self._fresh()
-        return self._pending.get(name, var.value)
+        return self._pending.get(name, self._value(var))
 
     def get_value_ptr(self, name: str) -> np.ndarray:
         """A read-only array that holds the variable's values at each pause. HSPF's state lives in its own process,
         so writing through a pointer could not reach it: set values with set_value."""
         var = self._var(name)
-        self._eager = True
-        self._fresh()
-        view = var.value.view()
+        self._held.add(name)
+        view = self._value(var).view()
         view.flags.writeable = False
         return view
 
@@ -866,9 +880,7 @@ class HspfBmi(Bmi):
         off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")
-        if var.spec is not BOUNDARY:
-            self._fresh()
-        new = self._pending.get(name, var.value).copy()
+        new = self._pending.get(name, self._value(var)).copy()
         new[inds] = src
         self._pending[name] = new
 

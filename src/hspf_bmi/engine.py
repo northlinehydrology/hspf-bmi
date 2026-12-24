@@ -98,6 +98,7 @@ class Engine:
                 first = self._read("pause", "done")
             self.pause = self._pause(first)
             self.operations = self._ops()
+            self._layout()
         except BaseException:
             self.kill()  # no paused HSPF left behind without a handle
             raise
@@ -155,6 +156,17 @@ class Engine:
                 return ops
             ops.append(Operation(*(int(x) for x in w[1:7])))
 
+    def _layout(self) -> None:
+        """Where each operation's OSV starts in a dump (dump_flat), and the header the dump writes before it."""
+        self.starts, heads, i = {}, [], 0
+        for op in self.operations:
+            heads.append((i, (op.omcode, op.optno, op.osvkst, op.osvknd)))
+            self.starts[op] = i + 4
+            i += 4 + OSV_RECORD * (op.osvknd - op.osvkst + 1)
+        self._dump_words = i
+        self._head_at = np.array([h + k for h, _ in heads for k in range(4)], dtype=np.intp)
+        self._head_is = np.array([w for _, head in heads for w in head], dtype="<i4")
+
     # ---- commands at a pause
 
     @property
@@ -198,21 +210,21 @@ class Engine:
         w = self._read("val")
         return int(w[1]), tuple(int(x) for x in w[2:8])
 
-    def dump(self) -> dict[Operation, np.ndarray]:
-        """Every operation's OSV now, as 32-bit words (index = OSV word - 1)."""
+    def dump_flat(self) -> np.ndarray:
+        """Every operation's OSV now, as one array of 32-bit words: operation ``op``'s OSV word w (1-based) is at
+        ``starts[op] + w - 1``."""
         path = self.run_dir / ".hspf-bmi-osv.bin"
         self._send(f"dump {path}")
         self._read("ok")
         raw = np.fromfile(path, dtype="<i4")
-        out, i = {}, 0
-        for op in self.operations:
-            head = tuple(int(x) for x in raw[i : i + 4])
-            if head != (op.omcode, op.optno, op.osvkst, op.osvknd):
-                raise HspfError(f"OSV dump out of step at {op}: {head}")
-            n = OSV_RECORD * (op.osvknd - op.osvkst + 1)
-            out[op] = raw[i + 4 : i + 4 + n].copy()
-            i += 4 + n
-        return out
+        if raw.size != self._dump_words or not np.array_equal(raw[self._head_at], self._head_is):
+            raise HspfError(f"OSV dump out of step: {raw.size} words, {self._dump_words} expected")
+        return raw
+
+    def dump(self) -> dict[Operation, np.ndarray]:
+        """Every operation's OSV now, as 32-bit words (index = OSV word - 1)."""
+        raw = self.dump_flat()
+        return {op: raw[i : i + OSV_RECORD * (op.osvknd - op.osvkst + 1)].copy() for op, i in self.starts.items()}
 
     def kill(self) -> None:
         """Stop HSPF at once, without letting it finish its run (for a run that is being abandoned)."""
