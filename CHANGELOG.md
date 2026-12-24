@@ -8,6 +8,12 @@
   `B` = the inflow), which HSPF reads again at every inspan, as its own special actions do. `boundaries()` lists each
   entry's reach and dataset.
 - bmi-tester runs on TEST10 with two such entries, so it covers the inflow grid too.
+- `initialize` refuses windows that end inside a day where any PERLND but the last to run uses HSPF's IHM
+  lower-zone ET option (VLE 2 or 3), whose daily ratio HSPF keeps outside each PERLND's state.
+- `initialize` gives an `HspfWarning` when the run's first WDM read starts before its dataset's data, from a
+  dataset with a longer step than the run's: HSPF's WDM library places that read's values early, so a stepped run
+  differs from the unbroken one. The check reads the dataset's label, not its values, and leaves HSPF's results
+  alone.
 
 - A reach's outflow, `channel_exit_water_x-section__volume_flow_rate`, is now HSPF's `ROVOL` over its last step, a
   mean like every other flux, so a reach's water balance closes. In 0.1.0 and 0.1.1 that name gave `RO`, the rate at
