@@ -203,6 +203,7 @@ class HspfBmi(Bmi):
         self._vars: dict[str, _Var] = {}
         self._grids: list[list[Operation]] = []
         self._pending: dict[str, np.ndarray] = {}
+        self._stale, self._eager = False, False
 
     # ---- setup
 
@@ -256,7 +257,7 @@ class HspfBmi(Bmi):
         # an instance dropped without finalize() stops its HSPF and frees its folder
         self._closer = weakref.finalize(self, _abandon, engine, run_dir)
         self._define()
-        self._read()
+        self._stale, self._eager = True, False
 
     @staticmethod
     def _make_run_dir(run_dir: Path, model: Path) -> Path:
@@ -300,6 +301,13 @@ class HspfBmi(Bmi):
             active = np.array([state[op][flag - 1] == 1 for op in members])
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active)
 
+    def _fresh(self) -> None:
+        """Read HSPF's state if it has run since the last read. Reading is put off until a value is asked for, so
+        a run nobody reads between pauses writes no state dumps."""
+        if self._stale:
+            self._read()
+            self._stale = False
+
     def _read(self) -> None:
         """Every variable's value from HSPF's OSV at this pause."""
         state = self._engine.dump()
@@ -319,6 +327,8 @@ class HspfBmi(Bmi):
     def _write(self) -> None:
         """Set values into HSPF's OSV before it goes on. Only values that changed since the pause are written, so
         setting a value back to what get_value gave leaves HSPF's state bit for bit as it was."""
+        if self._pending:
+            self._fresh()
         for name, new in self._pending.items():
             var = self._vars[name]
             info = self._osv[var.spec.optype][var.spec.word]
@@ -343,7 +353,9 @@ class HspfBmi(Bmi):
             raise RuntimeError("the run is at its end")
         self._write()
         self._engine.go()
-        self._read()
+        self._stale = True
+        if self._eager:  # someone holds a get_value_ptr array: keep it current
+            self._fresh()
 
     def update_until(self, time: float) -> None:
         self._check_open()
@@ -439,11 +451,19 @@ class HspfBmi(Bmi):
         return dest
 
     def _current(self, name: str) -> np.ndarray:
-        return self._pending.get(name, self._var(name).value)
+        var = self._var(name)
+        self._fresh()
+        return self._pending.get(name, var.value)
 
     def get_value_ptr(self, name: str) -> np.ndarray:
-        # values are copied from HSPF at each pause; a pointer would not see a set before the next update
-        return self._var(name).value
+        """A read-only array that holds the variable's values at each pause. HSPF's state lives in its own process,
+        so writing through a pointer could not reach it: set values with set_value."""
+        var = self._var(name)
+        self._eager = True
+        self._fresh()
+        view = var.value.view()
+        view.flags.writeable = False
+        return view
 
     def get_value_at_indices(self, name: str, dest: np.ndarray, inds: np.ndarray) -> np.ndarray:
         dest[:] = self._current(name)[np.asarray(inds, dtype=int)]
@@ -461,6 +481,7 @@ class HspfBmi(Bmi):
         off = [var.ops[i].optno for i, a in zip(inds, var.active[inds]) if not a]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")
+        self._fresh()
         new = self._pending.get(name, var.value).copy()
         new[inds] = src
         self._pending[name] = new

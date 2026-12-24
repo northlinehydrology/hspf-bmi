@@ -137,3 +137,20 @@ def test_update_until_refuses_a_time_inside_a_step_before_running(config):
         assert m.get_current_time() == 2 * 86400
     finally:
         m.finalize()
+
+
+def test_value_pointers_are_read_only_and_current(config):
+    """get_value_ptr gives the values at each pause; writing through it is refused (HSPF's state is in its own
+    process), so a value can only be set with set_value."""
+    name = "channel_water__volume"
+    m = HspfBmi()
+    m.initialize(str(config()))
+    try:
+        ptr = m.get_value_ptr(name)
+        with pytest.raises(ValueError):
+            ptr[0] = 1.0
+        for _ in range(3):
+            m.update()
+            assert np.array_equal(ptr, m.get_value(name, np.empty(5)))
+    finally:
+        m.finalize()
