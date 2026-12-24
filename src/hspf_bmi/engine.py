@@ -132,6 +132,8 @@ class Engine:
     @staticmethod
     def _pause(words: list[str]) -> Pause:
         yr, mo, dy, hr, mi = (int(w) for w in words[1:6])
+        if yr < 0:
+            raise HspfError(f"HSPF paused with no date (operation type unknown to this build): {words}")
         return Pause(words[0], hspf_datetime(yr, mo, dy, hr, mi))
 
     def _ops(self) -> list[Operation]:

@@ -83,7 +83,9 @@ $FC $FFLAGS -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
 $FC $FFLAGS -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
 python3 -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
 $FC $FFLAGS -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
-$FC $FFLAGS -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
+# where each operation type keeps its date, for the hooks; the OSV map from the same include files
+python3 -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json" "$DRV/hspf_bmi_dates.inc"
+$FC $FFLAGS -I"$DRV" -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
 $FC $FFLAGS -I"$DRV" -c "$ROOT/fortran/hspf_bmi_main.f90" -o "$DRV/hspf_bmi_main.o"
 
 A=""
@@ -95,7 +97,6 @@ $FC -o "$B/step/hspf" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_
 test -x "$B/stock/hspf" && test -x "$B/step/hspf"
 
 cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
-python3 -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json"
 
 {
   echo "source: $URL"

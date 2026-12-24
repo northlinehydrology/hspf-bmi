@@ -45,6 +45,8 @@ module hspf_bmi_serve
   integer :: osupm(11, maxosp)
   common /cosupm/ osupm
 
+  include 'hspf_bmi_dates.inc'
+
   ! keys of the ingroup paused last
   integer, save :: lastkeys(2) = 0
 
@@ -70,15 +72,14 @@ contains
     integer, intent(in) :: fopkey, lopkey
     character(len=512) :: line, path
     character(len=8) :: cmd
-    integer :: rec, off, ios, k, ival, d(5), base, u
+    integer :: rec, off, ios, k, ival, d(5), u
 
     lastkeys = [fopkey, lopkey]
-    ! PERLND and IMPLND keep YR..MIN at OSV words 84-88, RCHRES at 83-87
-    base = 84
-    if (osupm(1, fopkey) == 3) base = 83
-    do k = 1, 5
-      d(k) = osvm(base + k - 1, osupm(7, fopkey))
-    end do
+    ! the date the ingroup's first operation keeps in its OSV; date_word, from tools/osvmap.py, gives where each
+    ! operation type keeps YR, MON, DAY, HR and MIN
+    d = -1
+    k = osupm(1, fopkey)
+    if (k >= 1 .and. k <= size(date_word)) d = osvm(date_word(k):date_word(k) + 4, osupm(7, fopkey))
     write (*, '(a,a,1x,5i6,2i8)') '@hspfbmi ', what, d, fopkey, lopkey
     flush (6)
 

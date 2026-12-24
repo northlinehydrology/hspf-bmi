@@ -1,12 +1,16 @@
 """Where each variable of an HSPF operation sits in its OSV, from HSPF's own include files.
 
-    python3 -I tools/osvmap.py <lib3.0/SRC/HSPF125> <osvmap.json>
+    python3 -I tools/osvmap.py <lib3.0/SRC/HSPF125> <osvmap.json> [<dates.inc>]
 
 An operation's state (its OSV, operation status vector) is the COMMON /SCRTCH/ block its module works in; HSPF
 moves the block in and out of memory as a run of 4-byte words (HIOOSV.FOR). Each section's include file
 (CPLPW.INC for PERLND's PWATER, and so on) declares the block up to and including that section. This compiles a
 small program that includes the file and prints each variable's word offset with LOC, so the offsets are the
 compiler's own, and reads each variable's type from the file's declarations (implicit typing otherwise).
+
+It also finds, for each of HSPF's eleven operation types, the word where the operation keeps its date (YR, MON, DAY,
+HR, MIN): "dates" in the JSON, and with a third argument a Fortran include file the stepping build's hooks read, so
+a pause reports HSPF's own date whichever operation an ingroup starts with.
 """
 
 import json
@@ -81,15 +85,22 @@ def parse(text: str):
     aliases = [n for n in types if n not in common and n not in params]
     return common + aliases, types
 
+# operation type number (HOSUPER's dispatch order) -> name and an include file that declares its YR
+DATES = {
+    1: ("PERLND", "CPLPW.INC"), 2: ("IMPLND", "CILIW.INC"), 3: ("RCHRES", "CRHHD.INC"), 4: ("COPY", "CCOPY.INC"),
+    5: ("PLTGEN", "CPLTG.INC"), 6: ("DISPLY", "CDISP.INC"), 7: ("DURANL", "CDURA.INC"), 8: ("GENER", "CGENE.INC"),
+    9: ("MUTSIN", "CMUTS.INC"), 10: ("BMPRAC", "CBMPR.INC"), 11: ("REPORT", "CREPT.INC"),
+}
+
 
 def implicit(name: str) -> str:
     return "INTEGER" if name[0] in "IJKLMN" else "REAL"
 
 
 def offsets(inc_dir: pathlib.Path, inc: str, names: list[str]) -> dict[str, tuple[int, int]]:
-    src = ["      PROGRAM OSVMAP", f"      INCLUDE '{inc}'", "      INTEGER*8 B", f"      B = LOC({names[0]})"]
+    src = ["      PROGRAM OSVMAP", f"      INCLUDE '{inc}'", "      INTEGER*8 HBMIB0", f"      HBMIB0 = LOC({names[0]})"]
     for n in names:
-        src.append(f"      WRITE(*,'(A,1X,I8,1X,I8)') '{n}', (LOC({n})-B)/4+1, SIZEOF({n})/4")
+        src.append(f"      WRITE(*,'(A,1X,I8,1X,I8)') '{n}', (LOC({n})-HBMIB0)/4+1, SIZEOF({n})/4")
     src.append("      END")
     with tempfile.TemporaryDirectory() as d:
         f = pathlib.Path(d, "osvmap.f")
@@ -116,7 +127,20 @@ def main() -> None:
             for n, (w, k) in offsets(inc_dir, inc, common).items():
                 table[n] = {"word": w, "words": k, "type": types.get(n, implicit(n)), "from": inc}
         result[optyp] = table
+    dates = {}
+    for num, (optyp, inc) in DATES.items():
+        common, _ = parse((inc_dir / inc).read_text(errors="replace"))
+        got = offsets(inc_dir, inc, [common[0], "YR", "MIN"])
+        if got["MIN"][0] != got["YR"][0] + 4:
+            raise SystemExit(f"{inc}: YR..MIN are not five consecutive words")
+        dates[num] = got["YR"][0]
+    result["dates"] = {str(n): {"operation": DATES[n][0], "word": w} for n, w in dates.items()}
     dst.write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+    if len(sys.argv) > 3:
+        words = ", ".join(str(dates[n]) for n in sorted(dates))
+        pathlib.Path(sys.argv[3]).write_text(
+            "! OSV word of YR (then MON, DAY, HR, MIN) by operation type, PERLND (1) to REPORT (11); from tools/osvmap.py\n"
+            f"integer, parameter :: date_word(11) = [{words}]\n")
 
 
 if __name__ == "__main__":
