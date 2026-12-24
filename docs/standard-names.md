@@ -4,10 +4,11 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Three of the 27 are on it.
+so most names here are new: built by the rules, not on the registry. Three of the 28 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
-operation, and likewise for IMPLND and RCHRES. A variable's value is NaN for an operation whose section (PWATER,
+operation, and likewise for IMPLND and RCHRES; it has `boundary_water__volume_flow_rate` only if its UCI reads a
+reach inflow from a WDM file (`docs/bmi.md`). A variable's value is NaN for an operation whose section (PWATER,
 IWATER or HYDR) is off in its ACTIVITY table. Every input is also an output.
 
 - **status:** `registry` if the name is in the registry's `names.txt` at commit `7f971e5`
@@ -54,5 +55,6 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `channel_exit_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `ROVOL` | total outflow, all exits |
 | `channel_exit_water_x-section__step-end_volume_flow_rate` | out | m3 s-1 | new | `channel_exit_water_x-section__volume_flow_rate` | RCHRES HYDR `RO` | total outflow rate, all exits, at the end of the step |
 | `channel_entrance_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `IVOL` | inflow |
+| `boundary_water__volume_flow_rate` | in, out | m3 s-1 | new | `channel_entrance_water_x-section__volume_flow_rate` | not in the OSV: the `A` and `B` of the time series instruction for an EXT SOURCES entry from a WDM file into RCHRES INFLOW `IVOL` | the inflow an entry adds to its reach, constant over each following update; NaN while the entry gives its dataset's values |
 | `channel_water__precipitation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `PRSUPY` | precipitation on the reach's surface |
 | `channel_water__evaporation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `VOLEV` | evaporation from the reach's surface |
