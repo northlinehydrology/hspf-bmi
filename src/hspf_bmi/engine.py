@@ -14,10 +14,12 @@ Protocol (each reply is one line starting ``@hspfbmi``):
     @hspfbmi pause YR MO DY HR MI FOPKEY LOPKEY       commands, then go
     @hspfbmi done  YR MO DY HR MI FOPKEY LOPKEY       commands, then go (HSPF closes its files and exits)
 
-    ops               -> @hspfbmi op OMCODE OPTNO OSVKST OSVKND (one per operation), then @hspfbmi end
+    ops               -> @hspfbmi op OMCODE OPTNO OSVKST OSVKND TSGKST TSGKND (one per operation), then @hspfbmi end
     getz REC OFF      -> @hspfbmi val XXXXXXXX (the 32-bit word, hex)
     setz REC OFF HEX  -> @hspfbmi ok
     dump PATH         -> @hspfbmi ok (every operation's OSV to PATH)
+    tsi KEY           -> @hspfbmi val XXXXXXXX ... (time series instruction KEY's 220 words)
+    tsetz KEY W HEX   -> @hspfbmi ok (word W of instruction KEY)
     any error         -> @hspfbmi error WHAT
 
 Dates are HSPF's: hour 1-24 and minute 1-60, the end of the interval named (1976 12 31 24 60 is the end of 1976).
@@ -53,6 +55,8 @@ class Operation:
     optno: int  # the operation's number in the UCI
     osvkst: int  # its first and last OSV record
     osvknd: int
+    tsgkst: int = 0  # its first and last TSGET instruction (0: it reads no time series)
+    tsgknd: int = 0
 
     @property
     def optype(self) -> str:
@@ -147,7 +151,7 @@ class Engine:
             w = self._read("op", "end")
             if w[0] == "end":
                 return ops
-            ops.append(Operation(*(int(x) for x in w[1:5])))
+            ops.append(Operation(*(int(x) for x in w[1:7])))
 
     # ---- commands at a pause
 
@@ -169,6 +173,19 @@ class Engine:
 
     def set_word(self, rec: int, off: int, word: int) -> None:
         self._send(f"setz {rec} {off} {word & 0xFFFFFFFF:08X}")
+        self._read("ok")
+
+    def instruction(self, key: int) -> np.ndarray:
+        """Time series instruction ``key`` as HSPF holds it now (TSGPM(:, key)): 220 32-bit words, laid out as
+        COMMON /SCRTCH/ in HSPF's ctsin.inc (index = word - 1)."""
+        self._send(f"tsi {key}")
+        words = self._read("val")[1:]
+        if len(words) != 220:
+            raise HspfError(f"instruction {key}: {len(words)} words, not 220")
+        return np.array([int(w, 16) for w in words], dtype=np.uint32).view("<i4")
+
+    def set_instruction_word(self, key: int, word: int, bits: int) -> None:
+        self._send(f"tsetz {key} {word} {bits & 0xFFFFFFFF:08X}")
         self._read("ok")
 
     def dump(self) -> dict[Operation, np.ndarray]:
