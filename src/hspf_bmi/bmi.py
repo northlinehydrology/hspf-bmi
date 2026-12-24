@@ -158,8 +158,18 @@ def read_uci(path: Path) -> dict:
     seq = _block(lines, "OPN SEQUENCE")
     ingrps = [ln for ln in seq if ln.split()[:1] == ["INGRP"]]
     indelt = [re.search(r"INDELT\s+(\d{1,2}):(\d{2})", ln) for ln in ingrps]
+    # an operation listed outside INGRP ... END INGRP runs in an ingroup HSPF makes for it (HRINGEN)
+    inside, outside = False, 0
+    for ln in seq:
+        w = ln.split()[:2]
+        if w[:1] == ["INGRP"]:
+            inside = True
+        elif w == ["END", "INGRP"]:
+            inside = False
+        elif w and not inside and w[0] != "INDELT":
+            outside += 1
     return {"start": _uci_date(m[1], False), "end": _uci_date(m[2], True), "ingroups": len(ingrps),
-            "indelt": [int(x[1]) * 60 + int(x[2]) for x in indelt if x]}
+            "outside": outside, "indelt": [int(x[1]) * 60 + int(x[2]) for x in indelt if x]}
 
 
 def _abandon(engine: Engine, run_dir: Path) -> None:
@@ -213,6 +223,9 @@ class HspfBmi(Bmi):
         self._step = float(cfg.get("time_step", 86400))
 
         info = read_uci(uci)
+        if info["outside"]:
+            raise ValueError(f"{uci.name} lists operations outside INGRP ... END INGRP; HSPF runs each in an ingroup "
+                             "of its own, so they cannot be paused together. Put the operations in one INGRP block")
         if info["ingroups"] != 1:
             raise ValueError(f"{uci.name} has {info['ingroups']} ingroups; hspf-bmi runs a UCI with exactly one "
                              "(HSPF runs ingroups one after another over the whole run, so they cannot be paused "

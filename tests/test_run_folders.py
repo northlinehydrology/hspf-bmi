@@ -79,3 +79,11 @@ def test_a_folder_hspf_bmi_did_not_make_is_refused(prepared, tmp_path):
     with pytest.raises(FileExistsError):
         HspfBmi().initialize(str(cfg))
     assert (theirs / "keep.txt").read_text() == "not hspf-bmi's"
+
+
+def test_operations_outside_an_ingroup_are_refused(prepared, tmp_path):
+    """HSPF runs an operation listed outside INGRP in an ingroup of its own (TEST01 does)."""
+    model, cfg = _config_beside_the_uci(prepared, tmp_path)
+    cfg.write_text(cfg.read_text().replace("TEST10.UCI", "TEST01.UCI"))
+    with pytest.raises(ValueError, match="outside INGRP"):
+        HspfBmi().initialize(str(cfg))
