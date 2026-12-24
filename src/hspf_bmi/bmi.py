@@ -259,13 +259,22 @@ def _si(raw: np.ndarray, factor: float) -> float:
     return float(raw.sum()) * factor
 
 
+# The format tools/osvmap.py writes into a build's osvmap.json (its FORMAT, the same number). Builds made by hspf-bmi
+# 0.1.x carry none: their map lacks the water quality words and their hooks the inflows' instruction keys.
+BUILD_FORMAT = 2
+
+
 def _osvmap(hspf: Path) -> dict:
     import json
 
     path = hspf.parent.parent / "osvmap.json"
     if not path.exists():
         raise FileNotFoundError(f"no {path}: `hspf-bmi build` writes it beside the build")
-    return json.loads(path.read_text())
+    osv = json.loads(path.read_text())
+    if osv.get("format") != BUILD_FORMAT:
+        raise HspfError(f"the HSPF build at {path.parent} was made by an older hspf-bmi (format "
+                        f"{osv.get('format', 1)}, not {BUILD_FORMAT}): run `hspf-bmi build` again")
+    return osv
 
 
 # ---- the UCI: only what the wrapper must check; HSPF reads the file itself

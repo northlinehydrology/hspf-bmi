@@ -275,3 +275,23 @@ def test_values_and_indices_hspf_cannot_take_are_refused(config):
         np.testing.assert_array_equal(m.get_value(lz, np.empty(n)), before)  # nothing refused was kept
     finally:
         m.finalize()
+
+
+def test_a_build_from_an_older_hspf_bmi_is_refused(config, tmp_path):
+    # 0.1.x builds have no format in osvmap.json; their map lacks the water quality words
+    import json
+    import shutil
+
+    from conftest import BUILD
+    from hspf_bmi.engine import HspfError
+
+    old = tmp_path / "old-build"
+    (old / "step").mkdir(parents=True)
+    (old / "step" / "hspf").write_bytes(b"")  # refused before it runs
+    osv = json.loads((BUILD / "osvmap.json").read_text())
+    del osv["format"]
+    (old / "osvmap.json").write_text(json.dumps(osv))
+    shutil.copy2(BUILD / "hspfmsg.wdm", old / "hspfmsg.wdm")
+    m = HspfBmi()
+    with pytest.raises(HspfError, match=r"older hspf-bmi \(format 1, not 2\): run `hspf-bmi build` again"):
+        m.initialize(str(config(hspf=(old / "step" / "hspf").as_posix())))

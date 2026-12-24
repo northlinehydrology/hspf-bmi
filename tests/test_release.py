@@ -23,3 +23,11 @@ def test_versions_agree():
     assert re.search(rf"^## {re.escape(v)} ", changelog, re.M), "a CHANGELOG section for this version"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert re.search(rf"\*\*Status:\*\* {re.escape(v)}\b", readme), "the README's status line names this version"
+
+
+def test_build_format_agrees():
+    # the build writes tools/osvmap.py's FORMAT into osvmap.json; HspfBmi refuses a build without the same number
+    from hspf_bmi.bmi import BUILD_FORMAT
+
+    m = re.search(r"^FORMAT = (\d+)$", (ROOT / "tools" / "osvmap.py").read_text(), re.M)
+    assert m and int(m.group(1)) == BUILD_FORMAT
