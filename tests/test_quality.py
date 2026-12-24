@@ -390,3 +390,76 @@ def test_a_set_sediment_store_reaches_hspf(standard_states, tmp_path):
     added, more, washed = runs["more"][0], runs["more"][1] - runs["base"][1], runs["more"][2] - runs["base"][2]
     assert added > 0
     assert more == pytest.approx(added - washed, rel=1e-5)
+
+
+# ---- dissolved oxygen, carbon dioxide and BOD
+
+LB = 6.2428e-5 / (1.0e-3 * CFS)  # lb per kg, as HSPF prints reach masses from mg/l ft3 (HRCH.FOR)
+
+
+def part(block: str, start: str, end: str | None = None) -> str:
+    """The part of a report block from one heading to the next."""
+    i = block.index(start)
+    j = block.find(end, i) if end else -1
+    return block[i : j if j > 0 else None]
+
+
+def outflow(block: str) -> str:
+    """The total outflow HSPF printed: on the OUTFLOW line, or under it where a reach has several exits."""
+    lines = block.splitlines()
+    k = next(k for k, line in enumerate(lines) if line.strip().startswith("OUTFLOW"))
+    return next(NUM.findall(line)[0] for line in lines[k:] if NUM.findall(line))
+
+
+def test_outflow_gases_are_hspfs_own(test10):
+    """The dissolved oxygen and carbon dioxide in each PERLND and IMPLND outflow at each month's and the year's end
+    (mg/l; carbon dioxide as mg of C/l) are what HSPF printed, and so is the mass each carries over the month: each
+    interval's concentration times its outflow, printed in lb/ac at 0.2266 per mg/l in (HPERGAS.FOR, HIMPGAS.FOR)."""
+    run, out = test10
+    lb_ac = 1.0e3 / IN * 0.2266  # lb/ac per kg m-3 times m of outflow
+    flows = {"SO": ("land~pervious_surface_water~outgoing", "land~pervious_surface_water__runoff_volume_flux"),
+             "IO": ("soil_interflow_water~outgoing", "soil_interflow_water~outgoing__volume_flux"),
+             "AO": ("groundwater_layer~active_water~outgoing", "groundwater_layer~active_water~outgoing__volume_flux")}
+    gases = {"DOX": "oxygen~dissolved", "CO2": "carbon-dioxide-as-carbon"}
+    checked = 0
+    for period, page in pages(out, "PERVIOUS LAND SEGMENT", 1).items():
+        block = section(page, "PWTGAS")
+        state = printed(block, [f"{f}{g}" for f in flows for g in gases])
+        mass = printed(block, [f"{f}{g}M" for f in flows for g in gases])
+        for f, (obj, flow) in flows.items():
+            for g, gas in gases.items():
+                name = f"{obj}_{gas}__mass_concentration"
+                assert matches(run.at_end(name, period, 1) * 1.0e3, state[f"{f}{g}"]), (period, f, g)
+                carried = np.nan_to_num(run.of(name, 1) * run.of(flow, 1))
+                assert matches(run.total_of(carried, period) * lb_ac, mass[f"{f}{g}M"], TOTAL), (period, f, g)
+                checked += 1
+    for period, page in pages(out, "IMPERVIOUS LAND SEGMENT", 1).items():
+        block = section(page, "IWTGAS")
+        state, mass = printed(block, ["SOTMP", "SODOX", "SOCO2"]), printed(block, ["SOHT", "SODOXM", "SOCO2M"])
+        for g, gas in gases.items():
+            name = f"land~impervious_surface_water~outgoing_{gas}__mass_concentration"
+            assert matches(run.at_end(name, period, 1) * 1.0e3, state[f"SO{g}"]), (period, g)
+            carried = np.nan_to_num(run.of(name, 1) * run.of("land~impervious_surface_water__runoff_volume_flux", 1))
+            assert matches(run.total_of(carried, period) * lb_ac, mass[f"SO{g}M"], TOTAL), (period, g)
+            checked += 1
+    assert checked == 13 * 6 + 13 * 2
+
+
+def test_reach_oxygen_and_bod_are_hspfs_own(test10):
+    """Each reach's dissolved oxygen and BOD at each month's and the year's end (mg/l), and their inflow and outflow
+    over each month and the year (lb, at 6.2428E-05 lb per mg/l ft3), are what HSPF printed (OXRX)."""
+    run, out = test10
+    checked = 0
+    for reach in range(1, 6):
+        for period, page in pages(out, "REACH/MIXED-RESERVOIR", reach).items():
+            block = section(page, "OXRX")
+            for c, sub in (("oxygen~dissolved", part(block, "DISSOLVED OXYGEN", "BIOCHEMICAL OXYGEN DEMAND")),
+                           ("biochemical-oxygen-demand", part(block, "BIOCHEMICAL OXYGEN DEMAND"))):
+                value = run.at_end(f"channel_water_{c}__mass_concentration", period, reach)
+                assert matches(value * 1.0e3, row(sub, "CONCENTRATION  (MG/L)")[0]), (reach, period, c)
+                value = run.total(f"channel_entrance_water_x-section_{c}__mass_flow_rate", period, reach)
+                assert matches(value * LB, row(sub, "INFLOW")[0], TOTAL), (reach, period, c)
+                value = run.total(f"channel_exit_water_x-section_{c}__mass_flow_rate", period, reach)
+                assert matches(value * LB, outflow(sub), TOTAL), (reach, period, c)
+                checked += 1
+    assert checked == 2 * (13 + 4)

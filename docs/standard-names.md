@@ -4,7 +4,7 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Seven of the 72 are on it.
+so most names here are new: built by the rules, not on the registry. Seven of the 86 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES. A variable's value is NaN for an operation whose section (the model
@@ -36,6 +36,11 @@ variable column names it) is off in its ACTIVITY table. Every input is also an o
   `channel_exit_water_x-section_sediment~suspended__mass_flow_rate`; HSPF's sand, silt and clay are separate objects
   after it (`sediment~suspended_sand`), as in swatplus-bmi. Deposition is swatplus-bmi's
   `bed_deposition_mass_flow_rate`, negative for scour. Concentrations are kg m-3 and masses kg.
+- **Dissolved substances.** Each substance is spelled out, with the basis it is measured as after `-as-`
+  (`carbon-dioxide-as-carbon`, `nitrate-as-nitrogen`) and its kind after `~` (`oxygen~dissolved`), as in
+  swatplus-bmi. A substance carried by an outflow is a part of that outflow's water
+  (`soil_interflow_water~outgoing_oxygen~dissolved`). Concentrations are `mass_concentration` (kg m-3) and amounts
+  carried through a reach's entrance or exit are `mass_flow_rate` (kg s-1).
 
 `tests/test_standard_names.py` holds this table to the code: every name passes the CSN grammar, the table lists
 exactly the names the wrapper can return with their units and direction, and each status matches the registry.
@@ -114,3 +119,17 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `channel_water_sediment~suspended_silt__bed_deposition_mass_flow_rate` | out | kg s-1 | new | | RCHRES SEDTRN `DEPSCR(2)` | silt deposited on the bed (negative: scoured) |
 | `channel_water_sediment~suspended_clay__bed_deposition_mass_flow_rate` | out | kg s-1 | new | | RCHRES SEDTRN `DEPSCR(3)` | clay deposited on the bed (negative: scoured) |
 | `channel_water_sediment~suspended__bed_deposition_mass_flow_rate` | out | kg s-1 | new | | RCHRES SEDTRN `DEPSCR(4)` | sediment deposited on the bed, all three (negative: scoured) |
+| `land~pervious_surface_water~outgoing_oxygen~dissolved__mass_concentration` | out | kg m-3 | new | `channel_bottom_sediment_oxygen~dissolved__consumption_rate` | PERLND PWTGAS `SODOX` | dissolved oxygen in surface outflow; NaN when there is none |
+| `land~pervious_surface_water~outgoing_carbon-dioxide-as-carbon__mass_concentration` | out | kg m-3 | new | `sea_water_carbon-dioxide__mass_concentration` | PERLND PWTGAS `SOCO2` | dissolved carbon dioxide, as carbon in surface outflow; NaN when there is none |
+| `soil_interflow_water~outgoing_oxygen~dissolved__mass_concentration` | out | kg m-3 | new | `channel_bottom_sediment_oxygen~dissolved__consumption_rate` | PERLND PWTGAS `IODOX` | dissolved oxygen in interflow outflow; NaN when there is none |
+| `soil_interflow_water~outgoing_carbon-dioxide-as-carbon__mass_concentration` | out | kg m-3 | new | `sea_water_carbon-dioxide__mass_concentration` | PERLND PWTGAS `IOCO2` | dissolved carbon dioxide, as carbon in interflow outflow; NaN when there is none |
+| `groundwater_layer~active_water~outgoing_oxygen~dissolved__mass_concentration` | out | kg m-3 | new | `channel_bottom_sediment_oxygen~dissolved__consumption_rate` | PERLND PWTGAS `AODOX` | dissolved oxygen in active groundwater outflow; NaN when there is none |
+| `groundwater_layer~active_water~outgoing_carbon-dioxide-as-carbon__mass_concentration` | out | kg m-3 | new | `sea_water_carbon-dioxide__mass_concentration` | PERLND PWTGAS `AOCO2` | dissolved carbon dioxide, as carbon in active groundwater outflow; NaN when there is none |
+| `land~impervious_surface_water~outgoing_oxygen~dissolved__mass_concentration` | out | kg m-3 | new | `channel_bottom_sediment_oxygen~dissolved__consumption_rate` | IMPLND IWTGAS `SODOX` | dissolved oxygen in surface outflow; NaN when there is none |
+| `land~impervious_surface_water~outgoing_carbon-dioxide-as-carbon__mass_concentration` | out | kg m-3 | new | `sea_water_carbon-dioxide__mass_concentration` | IMPLND IWTGAS `SOCO2` | dissolved carbon dioxide, as carbon in surface outflow; NaN when there is none |
+| `channel_water_oxygen~dissolved__mass_concentration` | out | kg m-3 | new | `water~liquid_oxygen~dissolved~molecular__mole_concentration` | RCHRES OXRX `DOX` | dissolved oxygen |
+| `channel_water_biochemical-oxygen-demand__mass_concentration` | out | kg m-3 | new | | RCHRES OXRX `BOD` | BOD |
+| `channel_entrance_water_x-section_oxygen~dissolved__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES OXRX `IDOX` | dissolved oxygen carried in, and in precipitation on the surface when DOPFG is on |
+| `channel_entrance_water_x-section_biochemical-oxygen-demand__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES OXRX `IBOD` | BOD carried in |
+| `channel_exit_water_x-section_oxygen~dissolved__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES OXRX `RODOX` | dissolved oxygen carried out, all exits |
+| `channel_exit_water_x-section_biochemical-oxygen-demand__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES OXRX `ROBOD` | BOD carried out, all exits |

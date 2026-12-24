@@ -151,6 +151,19 @@ SPECS = [
            section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
     *[Spec(f"channel_water_sediment~suspended{c}__bed_deposition_mass_flow_rate", "RCHRES", "DEPSCR", "mass_rate",
            section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    # PERLND, section PWTGAS, and IMPLND, section IWTGAS: dissolved gases in outflows
+    *[Spec(f"{flow}_{gas}__mass_concentration", "PERLND", f"{word}{w}", "concentration", section="PWTGAS")
+      for flow, word in (("land~pervious_surface_water~outgoing", "SO"), ("soil_interflow_water~outgoing", "IO"),
+                         ("groundwater_layer~active_water~outgoing", "AO"))
+      for gas, w in (("oxygen~dissolved", "DOX"), ("carbon-dioxide-as-carbon", "CO2"))],
+    *[Spec(f"land~impervious_surface_water~outgoing_{gas}__mass_concentration", "IMPLND", f"SO{w}", "concentration",
+           section="IWTGAS") for gas, w in (("oxygen~dissolved", "DOX"), ("carbon-dioxide-as-carbon", "CO2"))],
+    # RCHRES, section OXRX
+    *[Spec(f"channel_water_{c}__mass_concentration", "RCHRES", w, "concentration", section="OXRX")
+      for c, w in (("oxygen~dissolved", "DOX"), ("biochemical-oxygen-demand", "BOD"))],
+    *[Spec(f"channel_{end}_water_x-section_{c}__mass_flow_rate", "RCHRES", f"{io}{w}", "mass_rate", section="OXRX")
+      for end, io in (("entrance", "I"), ("exit", "RO"))
+      for c, w in (("oxygen~dissolved", "DOX"), ("biochemical-oxygen-demand", "BOD"))],
 ]
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
          "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
@@ -182,7 +195,9 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     SOSLD (HIMPSLD.FOR, the same factors). RCHRES keeps concentrations in mg/l in both systems, and masses as
     concentration times volume, mg/l ft3 (English) or mg/l m3 (metric): SEDTRN's suspended and bed storage and its
     inflow, deposition and outflow (HRCHSED.FOR "(mg/l)*ft3 or (mg/l)*m3", printed at 3.121E-08 tons or 1.0E-06
-    tonnes per unit), and its bed depth BEDDEP in ft or m."""
+    tonnes per unit), and its bed depth BEDDEP in ft or m. OXRX's dissolved oxygen and BOD are the same: mg/l, and
+    inflow and outflow in mg/l times volume (HRCHOXR.FOR; printed at 6.2428E-05 lb or 1.0E-03 kg per unit, HRCH.FOR).
+    Dissolved oxygen and carbon dioxide in land outflows are mg/l in both systems (HPERGAS.FOR, HIMPGAS.FOR)."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
     vol = CFS if english else 1.0
