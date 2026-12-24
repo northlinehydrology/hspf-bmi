@@ -101,18 +101,10 @@ mkdir -p "$DRV"
 
 A=()
 for d in $LIBS; do A+=("$B/obj/lib$d.a"); done
-# Apple's classic linker gives each COMMON block its largest declaration, as GNU ld does; the newer one doesn't
-# (tools/check_commons.py, below). Use the classic one where the linker still takes the flag
-LDF=()
-if [ "$(uname -s)" = Darwin ]; then
-  printf '      END\n' > "$B/obj/ldtest.f"
-  if "$FC" -Wl,-ld_classic "$B/obj/ldtest.f" -o "$B/obj/ldtest" > /dev/null 2>&1; then LDF=(-Wl,-ld_classic); fi
-fi
 # the libraries call each other in both directions: list them twice
-"$FC" ${LDF[@]+"${LDF[@]}"} -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" \
-  "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
-"$FC" ${LDF[@]+"${LDF[@]}"} -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" \
-  "$DRV/hspf_bmi_hooks.o" "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
+"$FC" -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
+"$FC" -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "${A[@]}" "${A[@]}" \
+  2>&1 | grep -v 'ld: warning' || true
 test -x "$B/stock/hspf$EXE" && test -x "$B/step/hspf$EXE"
 # HSPF declares some COMMON blocks at several lengths, and the linker must give each its largest (on macOS, Apple's
 # newer linker doesn't); a block left short is overrun without any error, so check
@@ -133,7 +125,6 @@ cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
   echo "hspf: $(grep -h 'Version' "$D/versn.inc" | sed "s/.*-- //;s/'//")"
   echo "compiler: $("$FC" --version | head -1)"
   echo "fflags: $FFLAGS"
-  echo "ldflags: ${LDF[*]+${LDF[*]}}"
   echo "platform: $(uname -sm)"
 } > "$B/BUILD.txt"
 cat "$B/BUILD.txt"
