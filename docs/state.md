@@ -95,6 +95,12 @@ A loaded run can be saved again. Its record holds the words it repeated, then th
 - A loaded run saved again, a load into a run that has gone on with values set, two scenarios from one saved
   warm-up, and `get_state` with `set_state` (hourly): each writes what the same run unbroken writes.
 
+On a real model, the Salinas Valley model's upper half (`USVS.uci`, 826 operations; `docs/real-models.md`) cut to
+two years and stepped daily: the lower zone of every PERLND was set on day 100 (387 words) and the run saved on day
+365. A second `HspfBmi` loaded it in 16.5 s and both ran to the end. Every file HSPF wrote was the saved run's, byte
+for byte (`USVS.ech`, `USVS.hbn`), the output WDM file held the same series, and every variable read after the load
+was the saved run's, bit for bit. This was run by hand before 0.3.0, not by the tests.
+
 The record of words does not depend on the platform, and neither does the repeat. The tests pass on macOS (Apple
 M-series, gfortran 16.1) and on Linux in a Debian 13 container (arm64, gfortran 14.2), each built with HEC-DSS. CI
 runs them on Linux, macOS and Windows.
