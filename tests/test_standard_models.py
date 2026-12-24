@@ -27,14 +27,17 @@ so the test fails on any change, better or worse. The differences listed come fr
 - TEST07 and TEST08: which repeated warnings HSPF prints depends on the inspan; the results don't.
 - TEST15 hourly: the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than
   a day differ. Daily windows match.
+- TEST12 daily and hourly: HSPF caps how many times it prints a warning per inspan, so test12.ech differs, and its
+  test2.wdm differs by less than 1e-8 for the reason TEST16's does (next).
 - TEST16's test16.wdm: the values HSPF computes are the same. WDM stores a value that is within the dataset's
   compression tolerance (1e-8) of the one before it in the same write as a repeat of that value, and HSPF writes once
   per inspan, so a write that starts between the two keeps the value as computed. That happens twice in TEST16's
   daily canopy evaporation; LATE16 has no such pair and matches.
 
 LATE<nn> is TEST<nn> with START moved to 1976/01/02. WOUT10 is TEST10 writing four of its series to the WDM file
-(tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 need HEC-DSS, which the
-build leaves out.
+(tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 write HEC-DSS files and
+run only in a build with HEC-DSS (HSPFBMI_DSS=1). A DSS file is compared by its series (conftest.dss_series), since
+heclib stamps every write with the time. TEST14 has no ingroup (its MUTSIN is outside INGRP), so HspfBmi refuses it.
 """
 
 from __future__ import annotations
@@ -50,7 +53,7 @@ from hspf_bmi import HspfBmi
 from hspf_bmi.bmi import read_uci
 from hspf_bmi.outputs import compare_file
 
-from conftest import STEP, run_stock
+from conftest import DSS, STEP, dss_series, run_stock
 
 START_LINE = "  START       1976              END    1976"
 LATE_LINE = "  START       1976/01/02        END    1976/12/31"
@@ -67,15 +70,18 @@ END EXT TARGETS
 MODELS = [f"{kind}{t}" for t in ("04", "05", "06", "07", "08", "09", "10", "11", "13", "15", "16")
           for kind in ("TEST", "LATE")]
 MODELS.insert(MODELS.index("LATE10") + 1, "WOUT10")
+NO_DSS = pytest.mark.skipif(not DSS, reason="TEST12 and TEST14 write HEC-DSS files: build with HSPFBMI_DSS=1")
+MODELS[MODELS.index("TEST13"):MODELS.index("TEST13")] = [pytest.param(m, marks=NO_DSS)
+                                                          for m in ("TEST12", "LATE12", "TEST14")]
 RUNS = ["step0", "daily", "hourly"]
 R, D, S = "reordered", "differs", "same series"
 
 
-def _same(files: dict[str, str]) -> dict[str, dict[str, str]]:
+def _same(files: dict[str, str] | str) -> dict[str, dict[str, str] | str]:
     return {"daily": files, "hourly": files}
 
 
-EXPECTED: dict[str, dict[str, dict[str, str]]] = {
+EXPECTED: dict[str, dict[str, dict[str, str] | str]] = {
     "TEST05": {"daily": {"test05.d62": D, "test05.out": D, "test05.p92": D},
                "hourly": {"test05.d62": D, "test05.out": R, "test05.p92": D}},
     "LATE05": _same({"test05.out": R}),
@@ -97,6 +103,11 @@ EXPECTED: dict[str, dict[str, dict[str, str]]] = {
                "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
     "LATE15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R},
                "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
+    "TEST12": {"step0": {"test1.dss": S, "test2.wdm": S},
+               **_same({"test1.dss": S, "test12.ech": D, "test12.out": R, "test2.wdm": D})},
+    "LATE12": {"step0": {"test1.dss": S, "test2.wdm": S},
+               **_same({"test1.dss": S, "test12.ech": D, "test12.out": R, "test2.wdm": D})},
+    "TEST14": {"step0": {"test1.dss": S, "test2.dss": S}, **_same("no ingroup")},
     "TEST13": {"hourly": "refused"},
     "LATE13": {"hourly": "refused"},
     "TEST16": {"step0": {"test16.wdm": S, "test2.wdm": S},
@@ -179,11 +190,18 @@ def test_standard_model(native, tmp_path, name, run):
         with pytest.raises(ValueError, match="INDELT"):
             run_bmi(start, uci, folder, 3600)
         return
+    elif expected == "no ingroup":
+        with pytest.raises(ValueError, match="outside INGRP"):
+            run_bmi(start, uci, folder, 86400 if run == "daily" else 3600)
+        return
     else:
         run_bmi(start, uci, folder, 86400 if run == "daily" else 3600)
     result = {f: compare_file(out / f, folder / f) for f in written}
-    # a WDM file's bytes match only when both runs stamp it in the same minute
-    result = {f: S if c == "identical" and f.lower().endswith(".wdm") else c for f, c in result.items()}
+    for f in written:
+        if f.lower().endswith(".dss") and result[f] == "differs":
+            result[f] = S if dss_series(out / f, start / uci) == dss_series(folder / f, start / uci) else "differs"
+    # a WDM or DSS file's bytes match only when both runs stamp it at the same time
+    result = {f: S if c == "identical" and f.lower().endswith((".wdm", ".dss")) else c for f, c in result.items()}
     assert {f: c for f, c in result.items() if c != "identical"} == expected
 
 
