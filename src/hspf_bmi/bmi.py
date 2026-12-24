@@ -677,7 +677,7 @@ class HspfBmi(Bmi):
     def _write(self) -> None:
         """Set values into HSPF's OSV before it goes on. Only values that changed since the pause are written, so
         setting a value back to what get_value gave leaves HSPF's state bit for bit as it was."""
-        if self._pending:
+        if any(self._vars[name].spec is not BOUNDARY for name in self._pending):  # inflows need no state
             self._fresh()
         for name, new in self._pending.items():
             var = self._vars[name]
@@ -819,7 +819,8 @@ class HspfBmi(Bmi):
 
     def _current(self, name: str) -> np.ndarray:
         var = self._var(name)
-        self._fresh()
+        if var.spec is not BOUNDARY:  # the inflows hold what was set; HSPF's state doesn't have them
+            self._fresh()
         return self._pending.get(name, var.value)
 
     def get_value_ptr(self, name: str) -> np.ndarray:
@@ -863,7 +864,8 @@ class HspfBmi(Bmi):
         off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")
-        self._fresh()
+        if var.spec is not BOUNDARY:
+            self._fresh()
         new = self._pending.get(name, var.value).copy()
         new[inds] = src
         self._pending[name] = new

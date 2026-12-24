@@ -127,6 +127,21 @@ def test_two_entries_from_one_dataset_into_one_reach_are_refused(config, tmp_pat
             start(config, tmp_path, name, entries)
 
 
+def test_setting_inflows_reads_no_state(pair, monkeypatch):
+    # an inflow set and read back needs nothing from HSPF's state, so a loop that only sets inflows writes no dumps
+    bound, _ = pair
+    dumps = []
+    real = bound._engine.dump
+    monkeypatch.setattr(bound._engine, "dump", lambda: dumps.append(1) or real())
+    for v in (0.5, 0.25, np.nan):
+        bound.set_value(Q, np.array([v, 0.0]))
+        bound.update()
+        values(bound, Q)
+    assert dumps == []
+    values(bound, IVOL)
+    assert len(dumps) == 1  # a variable from the OSV is read, once
+
+
 def test_inflows_hspf_cannot_hold_are_refused(pair):
     # an infinite inflow, or one past HSPF's REAL range per interval, empties every reach below it without an error
     bound, _ = pair
