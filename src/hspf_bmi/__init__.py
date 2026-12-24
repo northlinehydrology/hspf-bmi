@@ -4,4 +4,4 @@ from .bmi import HspfBmi, HspfWarning
 from .engine import Engine, HspfError
 
 __all__ = ["HspfBmi", "HspfWarning", "Engine", "HspfError"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
