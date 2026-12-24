@@ -13,7 +13,7 @@ Not filed. Found Dec 24, 2026 while building hspf-bmi, on HSPF 12.5 (github.com/
 `CURDAT` is set by `WTSKVL`. When the read starts in a group with no data, `WTSKVL` (through `WTSKVX`, line 848)
 returns -10 without setting it, so line 1222 uses the value left by the previous call: a local that is static in
 HSPF's builds, zero on a process's first call. From a zero date `GETQK` is about 3.5e7. Where the dataset's step is
-longer than the caller's, the loop at lines 1405-1419 spreads each value over `ICNT = GETQRA` steps starting at
+longer than the caller's, the loop at lines 1405-1420 spreads each value over `ICNT = GETQRA` steps starting at
 `I = GETQK`; with `GETQK > ICNT` it runs once, so the dataset's first value fills one step and every later value of
 that read is placed `ICNT - 1` steps early. `WDTGET` returns 0. Later reads in the process carry a date from the
 read before; in the cases below it happened to give the right position.
