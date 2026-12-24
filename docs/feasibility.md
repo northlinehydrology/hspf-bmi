@@ -2,8 +2,8 @@
 
 Short answer: yes. HSPF already has the hook a stepped run needs, and with it a run paused every day gives the
 unbroken run's results, bit for bit, on RESPEC's standard test models. The exceptions come from HSPF itself: two
-places where stock HSPF's results already depend on how it divides a run into inspans. The wrapper's rules keep a
-run clear of both.
+places where stock HSPF's results already depend on how it divides a run into inspans. Two rules keep a run clear of
+both (below); the wrapper documents them but does not yet check them.
 
 Checked Dec 24, 2026, on HSPF 12.5 built with gfortran on macOS 14 (Apple silicon). Reproduce with
 `tools/build_hspf.sh` and `uv run python -I tools/check_stepping.py --late`.
@@ -141,10 +141,12 @@ compiler leaves in `J`. That is TEST07's three extra report lines against the Wi
 
 ## The wrapper's rules
 
-From the above, `HspfBmi` holds a run to:
+From the above, a run is held to these rules. `HspfBmi` refuses a run that breaks the first two; the last three are
+the user's to follow, and the wrapper does not check them yet:
 
 - **One ingroup.** HSPF runs ingroups one after another, each over the whole run, so a UCI with several cannot be
-  paused at one time. Refused at `initialize`.
+  paused at one time. Refused at `initialize`, as is an operation listed outside INGRP, which HSPF runs in an
+  ingroup of its own (`HRINGEN.FOR`).
 - **A time step that is a whole number of the ingroup's INDELT.** Refused otherwise; HSPF stops with
   `window_not_multiple_of_delt` if asked anyway (TEST06's daily step refuses hourly windows).
 - **Daily windows, aligned to midnight, are the recommended setting** (the default `time_step` is 86400 s). They
@@ -175,6 +177,15 @@ HSPF's include files (PERLND 84, IMPLND 84, RCHRES 83, COPY 18, PLTGEN 1053, DIS
 
 - TEST13 and TEST16 loop in HSPF's special actions in this gfortran build, stock or stepping. Not yet diagnosed.
 - HEC-DSS is not built (TEST12, TEST14). DSS input and output would need RESPEC's DSS library or HEC's.
+- The two user rules are not checked. `initialize` could warn when an input dataset starts at START (it needs the
+  WDM file read) and refuse windows shorter than a day when a PERLND uses the IHM evapotranspiration option.
+- Windows wider than HSPF's inspan. When the window is wider than the INPAD's width, HSPF splits each window into
+  inspans another way (`HOSUPER.FOR`, about lines 141-247), and the second piece keeps a count that marks it as the
+  run's first call (`FSTCAL`), which DURANL, ACIDPH, PUTTSS and PUTWDM read. TEST10 and WOUT10 at a 300-day window
+  match the unbroken run, so no harm is shown, but no model that reads `FSTCAL` has been stepped that way. Daily
+  windows are far narrower than any inspan.
+- Each read copies every operation's whole OSV through a file. Fine for daily reads of the standard models; reading
+  only the words the variables need would cut it for large models read often.
 - The upstream findings above (the GETWDM first-read shift, the `SAVE LZRAT` local, the `PEADFG(J)` index) are
   written up as drafts for RESPEC, not sent.
 - `hspfbintoolbox` could not read either this build's or RESPEC's reference `.hbn` files, so `.hbn` files are

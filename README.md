@@ -96,15 +96,16 @@ A run paused every day gives HSPF's unbroken run ([docs/feasibility.md](docs/fea
 a day later, and TEST10 writing to its WDM file: 19 models) four ways: stock HSPF, the stepping build with no
 pauses, and HspfBmi at daily and hourly steps. Every file stock HSPF writes is compared:
 
-- time series files (DISPLY tables, PLTGEN plots, HBN binary output) byte for byte;
-- printed reports and warnings page by page, byte for byte: HSPF prints a page as it finishes each inspan, so pages
-  for several operations can come out in another order;
+- time series files (DISPLY tables, PLTGEN plots) byte for byte;
+- printed reports and warnings page by page, and HBN binary output record by record, each byte for byte: HSPF writes
+  them as it finishes each inspan, so pages and records for several operations can come out in another order;
 - WDM files by series, since stock HSPF stamps a WDM file's bytes with the time on every run.
 
 The models cover PERLND, IMPLND and RCHRES with snow, water, sediment, heat, pesticides, nutrients and plankton,
 utility operations, special actions, English and metric units, and 30-minute to daily steps. With no pauses, the
 stepping build writes what stock HSPF writes. Daily, every model matches except where HSPF's own results already
-depend on its inspan layout, in two places the note describes and the wrapper's rules keep a run clear of:
+depend on its inspan layout, in two places the note describes. The wrapper doesn't check for them yet; two rules keep
+a run clear of them:
 
 - an input dataset with no value at the run's first point is shifted one interval in HSPF's first inspan only, so
   datasets should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
@@ -114,9 +115,21 @@ depend on its inspan layout, in two places the note describes and the wrapper's 
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
 
-Through the BMI (`tests/test_stepping.py`): getting and setting back every input at every pause leaves TEST10 bit
-for bit unchanged; PERLND stores read through the BMI equal what HSPF printed for them; a doubled lower-zone store
-is what HSPF computes from next. CSDMS's bmi-tester passes every stage (`tools/bmi_conformance.py`).
+Through the BMI (`tests/test_stepping.py`, `tests/test_run_folders.py`):
+
+- values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
+  units, and a reach's volume, depth and outflow (TEST10);
+- a value set reaches HSPF's state bit for bit in HSPF's own type (REAL, and RCHRES's DOUBLE PRECISION volume), and
+  HSPF computes from it;
+- writing every store back at every pause leaves TEST10's results unchanged, and the same test fails when one store
+  is written one bit off;
+- fluxes are NaN before the first step, `update_until` refuses a time inside a step before running, and
+  `get_value_ptr` arrays are read-only and current;
+- each instance runs in a copy of its own, a run folder inside the model's folder is never copied into itself, and
+  an instance dropped without `finalize` stops its HSPF.
+
+CSDMS's bmi-tester passes every stage (`tools/bmi_conformance.py`), and every variable name is checked against the
+pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
 
 ## Build HSPF
 
@@ -136,8 +149,8 @@ uv run pytest
 ```
 
 The tests run RESPEC's standard test models from the downloaded source and skip without the build
-(`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about a
-minute and a half. `uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same
+(`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about
+half a minute on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same
 models at any window and writes a table of results.
 
 ## Prior work
