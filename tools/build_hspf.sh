@@ -106,6 +106,16 @@ for d in $LIBS; do A+=("$B/obj/lib$d.a"); done
 "$FC" -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "${A[@]}" "${A[@]}" \
   2>&1 | grep -v 'ld: warning' || true
 test -x "$B/stock/hspf$EXE" && test -x "$B/step/hspf$EXE"
+# HSPF declares some COMMON blocks at several lengths, and the linker must give each its largest (on macOS, Apple's
+# newer linker doesn't); a block left short is overrun without any error, so check
+if [ "$(uname -s)" = Darwin ]; then
+  for p in stock step; do
+    "$PY" -I "$ROOT/tools/check_commons.py" "$B/$p/hspf" "$B/obj" || {
+      echo "the linker gave a COMMON block less room than HSPF declares (tools/check_commons.py)" >&2
+      exit 1
+    }
+  done
+fi
 
 cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
 

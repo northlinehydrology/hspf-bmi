@@ -47,6 +47,7 @@ packages = ["src/hspf_bmi"]
 "tools/osvmap.py" = "hspf_bmi/_assets/tools/osvmap.py"
 "tools/strip_hooks.py" = "hspf_bmi/_assets/tools/strip_hooks.py"
 "tools/include_case.py" = "hspf_bmi/_assets/tools/include_case.py"
+"tools/check_commons.py" = "hspf_bmi/_assets/tools/check_commons.py"
 
 [tool.hatch.build.targets.sdist]
 # anchored at the project root, so "src" can't also match build/src (RESPEC's source, after a build)
