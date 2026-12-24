@@ -3,6 +3,7 @@
 # The tests (tests/) run RESPEC's standard test models from the downloaded source: each model stock and through
 # HspfBmi at daily and hourly steps, every output file compared with stock HSPF's (tests/test_standard_models.py);
 # TEST10's values through the BMI against HSPF's own printout, a value set reaching HSPF, and CSDMS's bmi-tester.
+# Each OS runs twice: the default build, and the build with HEC-DSS (HSPFBMI_DSS=1), which adds TEST12 and TEST14.
 # Then `hspf-bmi build` from the package's own copy of the build files.
 
 name: test
@@ -22,9 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15, windows-latest]
+        dss: ["0", "1"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    name: HSPF 12.5 on ${{ matrix.os }}
+    name: HSPF 12.5 on ${{ matrix.os }}${{ matrix.dss == '1' && ' with HEC-DSS' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +42,8 @@ jobs:
           compiler: gcc
           version: 13
       - name: Build stock HSPF and the stepping build from RESPEC's source
+        env:
+          HSPFBMI_DSS: ${{ matrix.dss }}
         run: tools/build_hspf.sh build
       - uses: astral-sh/setup-uv@v5
       - name: Python, the package and the test tools from uv.lock

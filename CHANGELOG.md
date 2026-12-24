@@ -39,6 +39,19 @@
 - A section is on when its flag is above 0: OXFG and NUTFG of 2 (HSPF's low-water option) gave NaN before.
 - NaN set where a variable's section is off is accepted and writes nothing, so setting back what `get_value` gave
   works in every model.
+- The build links `fortran/crintp.f`, which defines `COMMON /CRINTP/` at the largest of the three sizes RESPEC's
+  include files give it. Apple's linker (Xcode 15 and later) sized the block from the low 16 bits of each size and
+  gave it 129600 bytes of 1388000, so HSPF's time series interpreter wrote past its end, and TEST13 and TEST16
+  looped at their first special action. Every other standard test writes the same files as before.
+- TEST13 and TEST16, and the same started a day later, are in `tests/test_standard_models.py`: stock, unpaused,
+  daily and hourly (TEST13 hourly refused: its INDELT is a day). TEST16's daily and hourly `test16.wdm` differ from
+  the unbroken run's by less than 1e-8, from WDM's compression tolerance.
+- Optional HEC-DSS: `HSPFBMI_DSS=1 tools/build_hspf.sh` (or `hspf-bmi build`) links RESPEC's HSPDSS library and the
+  HEC-DSS version 6 library in RESPEC's source, built with gfortran, and writes `dssdump`, which prints a DSS file's
+  series. TEST12, TEST12 a day later and TEST14 then join the tests; TEST14's DSS series equal RESPEC's. CI runs
+  each OS with and without it. Findings and the recommendation in docs/hecdss.md.
+- Two draft issues for RESPEC in `docs/`: `/CRINTP/`'s three sizes, and EVAPT zeroing only the first canopy
+  layer's `CEPE` (found by reading).
 
 ## 0.1.1 (2026-12-24)
 

@@ -6,7 +6,8 @@
 The build script, the hooks and the main program ship inside the package; the build goes to a folder of your own
 (``HSPFBMI_HOME``, or by default ``~/Library/Application Support/hspf-bmi`` on macOS, ``%LOCALAPPDATA%\\hspf-bmi``
 on Windows and ``~/.local/share/hspf-bmi`` elsewhere). Needs bash, curl, tar and gfortran; on Windows, an MSYS2 or
-Git bash with gfortran on the PATH.
+Git bash with gfortran on the PATH. With ``HSPFBMI_DSS=1`` set, the build also reads and writes HEC-DSS files,
+through the HEC-DSS library in RESPEC's source (docs/hecdss.md).
 """
 
 from __future__ import annotations

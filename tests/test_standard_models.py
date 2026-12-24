@@ -1,8 +1,9 @@
 """RESPEC's standard HSPF test models, each run stock and through the wrapper, every output file compared.
 
 The models are RESPEC's own regression set (test/hspf/standard in its source): PERLND, IMPLND and RCHRES with snow,
-water, sediment, heat, pesticides, nutrients and plankton, special actions, English and metric units, and 30-minute
-to daily steps. Each is run four ways from the same starting files:
+water, sediment, heat, pesticides, nutrients and plankton, multiple canopy layers, special actions (with user-defined
+quantities, conditions and water categories in TEST13), English and metric units, and 30-minute to daily steps. Each
+is run four ways from the same starting files:
 
     native   stock HSPF, one unbroken run
     step0    the stepping build with no window: it must write what stock HSPF writes
@@ -28,10 +29,17 @@ so the test fails on any change, better or worse. The differences listed come fr
 - TEST07 and TEST08: which repeated warnings HSPF prints depends on the inspan; the results don't.
 - TEST15 hourly: the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than
   a day would differ; HspfBmi refuses them for this model. Daily windows match.
+- TEST12 daily and hourly: HSPF caps how many times it prints a warning per inspan, so test12.ech differs, and its
+  test2.wdm differs by less than 1e-8 for the reason TEST16's does (next).
+- TEST16's test16.wdm: the values HSPF computes are the same. WDM stores a value that is within the dataset's
+  compression tolerance (1e-8) of the one before it in the same write as a repeat of that value, and HSPF writes once
+  per inspan, so a write that starts between the two keeps the value as computed. That happens twice in TEST16's
+  daily canopy evaporation; LATE16 has no such pair and matches.
 
 LATE<nn> is TEST<nn> with START moved to 1976/01/02. WOUT10 is TEST10 writing four of its series to the WDM file
-(tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 need HEC-DSS, which the
-build leaves out; TEST13 and TEST16 don't finish with this build (docs/feasibility.md, open items).
+(tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 write HEC-DSS files and
+run only in a build with HEC-DSS (HSPFBMI_DSS=1). A DSS file is compared by its series (conftest.dss_series), since
+heclib stamps every write with the time. TEST14 has no ingroup (its MUTSIN is outside INGRP), so HspfBmi refuses it.
 """
 
 from __future__ import annotations
@@ -48,7 +56,7 @@ from hspf_bmi import HspfBmi
 from hspf_bmi.bmi import HspfWarning, read_uci
 from hspf_bmi.outputs import compare_file
 
-from conftest import STEP, run_stock
+from conftest import DSS, STEP, dss_series, run_stock
 
 START_LINE = "  START       1976              END    1976"
 LATE_LINE = "  START       1976/01/02        END    1976/12/31"
@@ -62,17 +70,21 @@ RCHRES   4 HYDR   VOL                 AVER WDM    136 FLOW     ENGL AGGR REPL
 END EXT TARGETS
 """
 
-MODELS = [f"{kind}{t}" for t in ("04", "05", "06", "07", "08", "09", "10", "11", "15") for kind in ("TEST", "LATE")]
+MODELS = [f"{kind}{t}" for t in ("04", "05", "06", "07", "08", "09", "10", "11", "13", "15", "16")
+          for kind in ("TEST", "LATE")]
 MODELS.insert(MODELS.index("LATE10") + 1, "WOUT10")
+NO_DSS = pytest.mark.skipif(not DSS, reason="TEST12 and TEST14 write HEC-DSS files: build with HSPFBMI_DSS=1")
+MODELS[MODELS.index("TEST13"):MODELS.index("TEST13")] = [pytest.param(m, marks=NO_DSS)
+                                                          for m in ("TEST12", "LATE12", "TEST14")]
 RUNS = ["step0", "daily", "hourly"]
 R, D, S = "reordered", "differs", "same series"
 
 
-def _same(files: dict[str, str]) -> dict[str, dict[str, str]]:
+def _same(files: dict[str, str] | str) -> dict[str, dict[str, str] | str]:
     return {"daily": files, "hourly": files}
 
 
-EXPECTED: dict[str, dict[str, dict[str, str]]] = {
+EXPECTED: dict[str, dict[str, dict[str, str] | str]] = {
     "TEST05": {"daily": {"test05.d62": D, "test05.out": D, "test05.p92": D},
                "hourly": {"test05.d62": D, "test05.out": R, "test05.p92": D}},
     "LATE05": _same({"test05.out": R}),
@@ -92,6 +104,17 @@ EXPECTED: dict[str, dict[str, dict[str, str]]] = {
     "LATE11": _same({"test11.eng": R, "test11.met": R}),
     "TEST15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R}, "hourly": "refused: VLE"},
     "LATE15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R}, "hourly": "refused: VLE"},
+    "TEST12": {"step0": {"test1.dss": S, "test2.wdm": S},
+               **_same({"test1.dss": S, "test12.ech": D, "test12.out": R, "test2.wdm": D})},
+    "LATE12": {"step0": {"test1.dss": S, "test2.wdm": S},
+               **_same({"test1.dss": S, "test12.ech": D, "test12.out": R, "test2.wdm": D})},
+    "TEST14": {"step0": {"test1.dss": S, "test2.dss": S}, **_same("no ingroup")},
+    "TEST13": {"hourly": "refused"},
+    "LATE13": {"hourly": "refused"},
+    "TEST16": {"step0": {"test16.wdm": S, "test2.wdm": S},
+               **_same({"test16.hbn": R, "test16.out": R, "test16.wdm": D, "test2.wdm": S})},
+    "LATE16": {"step0": {"test16.wdm": S, "test2.wdm": S},
+               **_same({"test16.hbn": R, "test16.out": R, "test16.wdm": S, "test2.wdm": S})},
 }
 
 
@@ -173,6 +196,10 @@ def test_standard_model(native, tmp_path, name, run):
         with pytest.raises(ValueError, match=why):
             run_bmi(start, uci, folder, 3600)
         return
+    elif expected == "no ingroup":
+        with pytest.raises(ValueError, match="outside INGRP"):
+            run_bmi(start, uci, folder, 86400 if run == "daily" else 3600)
+        return
     else:
         warned = run_bmi(start, uci, folder, 86400 if run == "daily" else 3600)
         if name in ("TEST05", "TEST11"):
@@ -180,8 +207,11 @@ def test_standard_model(native, tmp_path, name, run):
         else:
             assert warned == []
     result = {f: compare_file(out / f, folder / f) for f in written}
-    # a WDM file's bytes match only when both runs stamp it in the same minute
-    result = {f: S if c == "identical" and f.lower().endswith(".wdm") else c for f, c in result.items()}
+    for f in written:
+        if f.lower().endswith(".dss") and result[f] == "differs":
+            result[f] = S if dss_series(out / f, start / uci) == dss_series(folder / f, start / uci) else "differs"
+    # a WDM or DSS file's bytes match only when both runs stamp it at the same time
+    result = {f: S if c == "identical" and f.lower().endswith((".wdm", ".dss")) else c for f, c in result.items()}
     assert {f: c for f, c in result.items() if c != "identical"} == expected
 
 

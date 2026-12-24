@@ -18,8 +18,9 @@ Checked Dec 24, 2026, on HSPF 12.5 built with gfortran on macOS 14 (Apple silico
 | SHA-256 | `6963b1004576b39859a3dfcaf803302fd023cced10b00b3e15732c13309931c0` |
 | HSPF version | 12.5 (`versn.inc`: "Version 12.5 January 2019") |
 | Compiler | GNU Fortran (Homebrew GCC 16.1.0) 16.1.0, `-O2 -fno-automatic -fallow-argument-mismatch -w` |
-| Libraries | RESPEC's `lib3.0/SRC`: HSPF125, HSPNODSS (no HEC-DSS), WDM, ADWDM, UTIL, AIDE, each with its `exclude.lis` |
+| Libraries | RESPEC's `lib3.0/SRC`: HSPF125, HSPNODSS (no HEC-DSS; HSPDSS and hec with `HSPFBMI_DSS=1`), WDM, ADWDM, UTIL, AIDE, each with its `exclude.lis` |
 | Main program | `f90apps/Hspf12.5Intel/src/HSPFBAT.FOR` with `Hspsta.for`, as RESPEC's batch build |
+| Also linked | `fortran/crintp.f`, which defines `COMMON /CRINTP/` at its largest size (below) |
 
 RESPEC maintains HSPF for EPA; USGS's HSPF page carries only version 11 source. The repository has no license file:
 HSPF is a U.S. government work in the public domain. No HSPF file is changed. Where lib3.0 has variants of a
@@ -33,10 +34,8 @@ breaks HSPF's DISPLY formats.
 ### The stock build against RESPEC's reference outputs
 
 RESPEC's standard tests (`test/hspf/standard/Base`, with Windows reference outputs) run in sequence, sharing one WDM
-file. TEST01-11, TEST14 and TEST15 run to completion. TEST12 and TEST14 need HEC-DSS, which this build leaves out
-(TEST14 runs, but its output goes to DSS). TEST13 and TEST16 do not finish: HSPF loops in its special actions (`SPECL`
-calling `SPACT`); a bounds-checked build shows no out-of-bounds access. That is an open item for the gfortran build,
-unrelated to stepping.
+file. TEST01-11, TEST13, TEST15 and TEST16 run to completion. TEST12 and TEST14 open HEC-DSS files, which this build
+leaves out, so HSPF stops before running either. With HEC-DSS (`HSPFBMI_DSS=1`) both run (docs/hecdss.md).
 
 Against the reference: TEST06's report is identical, and every `.ech` file but TEST07's, TEST08's and TEST10's is.
 Elsewhere the numbers differ in the last digits, as a different compiler and math library would make them: the
@@ -44,6 +43,46 @@ DISPLY tables and most report values agree within one unit of the last printed d
 more digits, within a relative 1e-2. The largest differences are on values near zero (balance residuals of 1e-11,
 nutrient storages of 1e-8) and one PLTGEN value in TEST10's reach 4 temperature and pH plot (-34.4 against -32.7).
 TEST07's report has three extra lines: a defect in HSPF's printing (below), not a result.
+
+TEST13's echo file differs from the reference only in how values are printed: 510 lines print the same values in
+fixed form where the reference uses exponent form, or the reverse, and 54 differ in the last printed digit. HSPF's
+`DECCHX` (`UTIL/UTCHAR.FOR`) picks the form by checking that the fixed form reads back within 1e-6, which is finer
+than REAL precision, so the last bits of a value decide it. TEST13's report differs in seven residuals near zero, its
+DISPLY file in the last digit of two values and its PLTGEN file within a relative 1e-6. TEST16's echo file is
+identical, its report within one unit of the last printed digit, its PLTGEN file within a relative 2e-3 and its
+`.hbn` records within a relative 5e-5.
+
+### TEST13 and TEST16: a common block the linker sized
+
+Until Dec 24, 2026, TEST13 and TEST16 never finished on macOS: HSPF looped at the first special action of each.
+The cause was in the link, not in HSPF's arithmetic. HSPF's run interpreter keeps its tables in `COMMON /CRINTP/`,
+and RESPEC's include files declare that block at three sizes:
+
+| size (bytes) | include files | used by |
+|---|---|---|
+| 128000 | `CRIN1.INC`, `CRIN2.INC` | most modules |
+| 129600 | `CSPEC.INC` | `Specact.FOR`, `HIOSTA.FOR` |
+| 1388000 | `CRIN3.INC`, `CRIN4.INC` | the time series linkage interpreter (`HRINSEQ`, `HRINTS`, `HRINTSS`, `HSPFEC`, `HTSINSI`, `HTSINSZ`) |
+
+Fortran 77 requires a named common block to have the same size in every program unit. Linkers that accept unequal
+sizes give the block the largest one, and GNU ld does. Apple's linker since Xcode 15 (`ld-prime`) compares the sizes
+by their low 16 bits only: in a pair of test objects, a block declared with 80 bytes in one and 65552 in the other
+links at 80 bytes. Of HSPF's three sizes, 129600 has the largest low 16 bits, so on macOS `/CRINTP/` got 129600
+bytes. The linkage interpreter then wrote past its end into the common blocks placed after it. In the stock macOS
+build these were the special actions' user-defined quantity tables (`/CSPUVR/`, `/CSPVQD/` and the two after them)
+and the header of HSPF's time series instructions (`/CTSGPM/`). In TEST13, `GTQUAN` (`Specact.FOR`, the loop near
+line 5617) then read a pipe position and lag of 1 and 1 for a quantity set up with 5 and 0, and walked its pipe
+without end. It was called from `SPACT` (`Specact.FOR` line 4535), which `SPECL` calls (line 4939) for `GENER`
+(`HUTOP.FOR` line 943), under `OSUPER` (`HOSUPER.FOR` line 418) and `HSPF` (`HSPF.FOR` line 132).
+TEST16 looped the same way at its first special action (PERLND 1, 1976/04/13). A bounds-checked build showed
+nothing, because every index was within its array. Prints added to trace it moved the blocks and the symptom.
+
+The build now links `fortran/crintp.f`, a `BLOCK DATA` that defines `/CRINTP/` through RESPEC's own `CRIN3.INC`.
+A definition fixes the size for every linker, so the block has 1388000 bytes. Nothing in HSPF changes, and every
+other standard test writes the same files as before the change, byte for byte (WDM files by series). Linking with
+Apple's previous linker (`-Wl,-ld_classic`) also gives 1388000 bytes, and TEST13 and TEST16 then finish too. The
+only other common block with unequal sizes in the linked objects is `/SCRTCH/`, where the largest size also has the
+largest low 16 bits.
 
 ## How a run can be stepped
 
@@ -108,12 +147,17 @@ writes one.
 | LATE11 | test11.d67 test11.ech test11.eng test11.met test11.p96 | identical | reordered (365) | reordered (8760) |
 | TEST15 | test15.dis test15.ech test15.out test15.plt test15p.hbn test15r.hbn | identical | reordered (366) | differs: test15.dis test15.out test15.plt test15p.hbn test15r.hbn (8784) |
 | LATE15 | test15.dis test15.ech test15.out test15.plt test15p.hbn test15r.hbn | identical | reordered (365) | differs: test15.dis test15.out test15.plt test15p.hbn test15r.hbn (8760) |
+| TEST13 | test13.d69 test13.ech test13.out test13.p98 | identical | identical (366) | refused (0) |
+| LATE13 | test13.d69 test13.ech test13.out test13.p98 | identical | identical (365) | refused (0) |
+| TEST16 | test16.ech test16.hbn test16.out test16.p97 test16.wdm test2.wdm | same series | differs: test16.wdm (366) | differs: test16.wdm (8784) |
+| LATE16 | test16.ech test16.hbn test16.out test16.p97 test16.wdm test2.wdm | same series | reordered + same series (365) | reordered + same series (8760) |
 
 The test models cover PERLND (with SNOW, PWATER, sediment, quality, pesticides and nutrients), IMPLND, RCHRES (HYDR
-and the water quality sections), COPY, GENER, MUTSIN, PLTGEN, DISPLY, special actions (TEST07, TEST08), English and
-metric units (TEST11), 30-minute and daily steps, and the IHM evapotranspiration option (TEST15).
+and the water quality sections), COPY, GENER, MUTSIN, PLTGEN, DISPLY, special actions (TEST07, TEST08, and in TEST13
+with user-defined quantities, conditions and water categories), English and metric units (TEST11), 30-minute and
+daily steps, the IHM evapotranspiration option (TEST15) and three canopy layers (TEST16).
 
-Each difference has one of three causes:
+Each difference has one of four causes:
 
 **1. The run's first WDM read starts before its data (TEST05, TEST11).** HSPF reads each input from one step before
 START. TEST05 and TEST11 are 30-minute runs whose first WDM read is DSN 39, hourly precipitation that starts at START.
@@ -139,6 +183,16 @@ midnight are unaffected (TEST15 daily: reordered only).
 **3. Print-only differences (TEST07, TEST08).** Their reports, DISPLY files and series match. Their `.ech` files
 differ in which repeated warnings print, since HSPF caps how many times it prints each warning and counts per
 inspan, and in the order of the special-action log.
+
+**4. WDM's compression tolerance (TEST16's `test16.wdm`).** HSPF computes the same values. The difference is in how
+WDM stores them. Within one write, `WTPTVL` (`WDM/WDTMS1.FOR`, about line 1962) stores a value within the dataset's
+compression tolerance (default 1e-8) of the one before it as a repeat of that value. HSPF writes each target once
+per inspan, so a stepped run writes a day or an hour at a time, and a write that starts between two such values
+keeps the second as computed. TEST16 has two such pairs in PERLND 2's daily canopy evaporation: layer 2 on Jan 4
+(0.008000005 after 0.008000001) and layer 3 from Jan 7 (0.0 after 4.2e-9, which the unbroken run repeats to Jan
+27). Traced with prints of the canopy fluxes in a scratch copy of `HPERWAT.FOR`, which were the same, hour by hour,
+in the unbroken and the stepped run. Every differing value is within 1e-8 of the unbroken run's, and the unbroken
+run's file holds no two consecutive values closer than that. LATE16 has no such pair, and its WDM file matches.
 
 Not a cause of any difference, but found on the way: `HPERPES.FOR` (about line 1225) tests `PEADFG(J)` with `J`
 unset where it means `N`, so whether a pesticide report prints its atmospheric deposition header depends on what the
@@ -172,19 +226,20 @@ every input and setting it back at every pause leaves the run bit for bit as it 
 that changed). PERLND 1's stores at each month's end, read through the BMI in SI units and turned back into inches,
 equal what HSPF printed for that month. A daily run of TEST10 (366 pauses) takes under a second.
 
-`tests/test_standard_models.py` repeats the check above through `HspfBmi` rather than the bare stepping build: all 19
-models (TEST04 to TEST11 and TEST15, their LATE versions, WOUT10), stock, with no pauses, and through `HspfBmi` daily
-and hourly. Every file comes out as the table above says, and the test's own table holds it there. Running it found
-one wrapper fault, now fixed: the hooks read each pause's date at the word PERLND, IMPLND and RCHRES keep it, from the
-ingroup's first operation, and TEST04 (DISPLYs only) and TEST06 (MUTSIN and DURANL) start with utility operations,
-which keep their date elsewhere. `tools/osvmap.py` now finds the date word for all eleven operation types from
-HSPF's include files (PERLND 84, IMPLND 84, RCHRES 83, COPY 18, PLTGEN 1053, DISPLY 2455, DURANL 89, GENER 17, MUTSIN
-44, BMPRAC 70, REPORT 963), and the hooks read it from there.
+`tests/test_standard_models.py` repeats the check above through `HspfBmi` rather than the bare stepping build: all 23
+models (TEST04 to TEST11, TEST13, TEST15 and TEST16, their LATE versions, WOUT10), stock, with no pauses, and through
+`HspfBmi` daily and hourly. With HEC-DSS it adds TEST12, LATE12 and TEST14 (docs/hecdss.md). Every file comes out as
+the table above says, and the test's own table holds it there. Running it found one wrapper fault, now fixed: the
+hooks read each pause's date at the word PERLND, IMPLND and RCHRES keep it, from the ingroup's first operation, and
+TEST04 (DISPLYs only) and TEST06 (MUTSIN and DURANL) start with utility operations, which keep their date elsewhere.
+`tools/osvmap.py` now finds the date word for all eleven operation types from HSPF's include files (PERLND 84,
+IMPLND 84, RCHRES 83, COPY 18, PLTGEN 1053, DISPLY 2455, DURANL 89, GENER 17, MUTSIN 44, BMPRAC 70, REPORT 963), and
+the hooks read it from there.
 
 ## Open items
 
-- TEST13 and TEST16 loop in HSPF's special actions in this gfortran build, stock or stepping. Not yet diagnosed.
-- HEC-DSS is not built (TEST12, TEST14). DSS input and output would need RESPEC's DSS library or HEC's.
+- HEC-DSS is optional (`HSPFBMI_DSS=1`, docs/hecdss.md) and not yet the default. RESPEC's TEST12 and TEST10
+  reference echo files predate the PLANK table's last three fields.
 - Windows wider than HSPF's inspan. When the window is wider than the INPAD's width, HSPF splits each window into
   inspans another way (`HOSUPER.FOR`, about lines 141-247), and the second piece keeps a count that marks it as the
   run's first call (`FSTCAL`), which DURANL, ACIDPH, PUTTSS and PUTWDM read. TEST10 and WOUT10 at a 300-day window
@@ -194,6 +249,8 @@ HSPF's include files (PERLND 84, IMPLND 84, RCHRES 83, COPY 18, PLTGEN 1053, DIS
   only the words the variables need would cut it for large models read often.
 - The upstream findings above are written up as draft issues for RESPEC, not filed:
   [WTGTVL placing a run's first read early](upstream-issue-wtgtvl-first-read.md),
-  [the `SAVE LZRAT` local](upstream-issue-etlzon-lzrat.md) and [the `PEADFG(J)` index](upstream-issue-hperpes-peadfg.md).
+  [the `SAVE LZRAT` local](upstream-issue-etlzon-lzrat.md), [the `PEADFG(J)` index](upstream-issue-hperpes-peadfg.md)
+  and [the three sizes of `/CRINTP/`](upstream-issue-crintp-sizes.md). So is one found by reading:
+  [EVAPT zeroes only the first canopy layer's `CEPE`](upstream-issue-evapt-cepe.md).
 - `hspfbintoolbox` could not read either this build's or RESPEC's reference `.hbn` files, so `.hbn` files are
   compared record by record by `hspf_bmi.outputs`.
