@@ -18,8 +18,8 @@ another. So it exposes what the UCI already has and builds nothing for a particu
   an INGRP block (HSPF runs each in an ingroup of its own), or a time step that is not a whole number of the
   ingroup's step.
 - **What it leaves to the user** are the two places HSPF's own results depend on its inspan layout
-  (`docs/feasibility.md`): input datasets should have a value at the run's first point, and windows shorter than a
-  day differ for the IHM evapotranspiration option. The wrapper does not check either yet.
+  (`docs/feasibility.md`): the run's first WDM read should start inside its dataset's data, and windows shorter
+  than a day differ for the IHM evapotranspiration option. The wrapper does not check either yet.
 
 ## Configuration
 
@@ -56,10 +56,11 @@ its end, without pausing, so that its output files are complete.
   operations, each in the order HSPF runs them. They are `points` grids. HSPF's segments and reaches have no
   coordinates, so x is each one's operation number and y is 0. `object_ids(grid)` gives the operation numbers.
 - **States** are the values at the pause. **Fluxes** are HSPF's totals over its last time step before the pause,
-  divided by that step: a mean rate over the step, not over the update. One is not: a reach's outflow
-  (`channel_exit_water_x-section__volume_flow_rate`) is HSPF's `RO`, the outflow rate at the end of its last step
-  (`HRCHHYD.FOR`); the volume HSPF moved out over the step weights it with the rate at the step's start. At time 0,
-  before HSPF has computed a step, every flux is NaN.
+  divided by that step: a mean rate over the step, not over the update. So a reach's outflow
+  (`channel_exit_water_x-section__volume_flow_rate`) is HSPF's `ROVOL` over the step, and with the inflow,
+  precipitation and evaporation it closes the reach's water balance. HSPF's outflow rate at the end of the step, `RO`
+  (`HRCHHYD.FOR`), is `channel_exit_water_x-section__step-end_volume_flow_rate`. At time 0, before HSPF has computed
+  a step, every flux is NaN.
 - **Units** are SI. HSPF keeps land water in inches in both unit systems, and RCHRES water in ft3, ft and ft3/s
   (English) or m3, m and m3/s (metric); the wrapper converts by each operation's UUNITS.
 - **Sections that are off.** A variable is NaN for an operation whose section (PWATER, IWATER or HYDR) is off, and

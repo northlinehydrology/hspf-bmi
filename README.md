@@ -86,11 +86,16 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
 - **Variables** are the water states and fluxes of the ingroup's operations, in SI: PERLND stores (canopy, surface,
   upper zone, interflow, lower zone, active groundwater) and fluxes (moisture supply, surface runoff, interflow,
   groundwater outflow, total outflow, deep percolation, potential and actual ET); IMPLND stores and fluxes; RCHRES
-  volume, depth, outflow, inflow, precipitation and evaporation. Stores can be set; fluxes are outputs.
+  volume, depth, outflow, inflow, precipitation and evaporation. Stores can be set; fluxes are outputs, each a mean
+  over HSPF's last time step (a reach's outflow rate at the step's end has a name of its own).
 - **Grids:** one per operation type, each operation a point, in the order HSPF runs them.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
-- **Refused:** a UCI with more than one ingroup, and a time step that is not a whole number of the ingroup's step.
+- **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, and a time step that is
+  not a whole number of the ingroup's step.
+
+[examples/daily.py](examples/daily.py) steps RESPEC's TEST10 a day at a time and puts water into a lower zone on one
+day.
 
 ## What the tests found
 
@@ -110,18 +115,23 @@ stepping build writes what stock HSPF writes. Daily, every model matches except 
 depend on its inspan layout, in two places the note describes. The wrapper doesn't check for them yet; two rules keep
 a run clear of them:
 
-- an input dataset with no value at the run's first point is shifted one interval in HSPF's first inspan only, so
-  datasets should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
+- where the run's first WDM read starts before its dataset's data, at a longer step than the run's, HSPF's WDM
+  library places that read's values early, for longer in an unbroken run than in a stepped one, so that dataset
+  should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
 - the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than a day differ
   for it (TEST15 hourly). Daily windows, the default, do not.
 
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
 
-Through the BMI (`tests/test_stepping.py`, `tests/test_run_folders.py`):
+Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`,
+`tests/test_run_folders.py`):
 
 - values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
   units, and a reach's volume, depth and outflow (TEST10);
+- over each hourly step for four months of TEST10, every PERLND's, IMPLND's and reach's stores change by what its
+  fluxes say, to single precision;
+- HSPF's internal units convert to SI exactly;
 - a value set reaches HSPF's state bit for bit in HSPF's own type (REAL, and RCHRES's DOUBLE PRECISION volume), and
   HSPF computes from it;
 - writing every store back at every pause leaves TEST10's results unchanged, and the same test fails when one store
@@ -153,8 +163,8 @@ uv run pytest
 
 The tests run RESPEC's standard test models from the downloaded source and skip without the build
 (`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about
-half a minute on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same
-models at any window and writes a table of results.
+half a minute on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build
+directly over the same models at any window and writes a table of results.
 
 ## Prior work
 
