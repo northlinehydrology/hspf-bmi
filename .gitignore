@@ -1,9 +1,11 @@
-work/
-build/
-.venv/
+# Anchored at the project root: hatchling drops every pattern here when one matches the project's own path, and
+# an unanchored work/ matches GitHub's runners (/home/runner/work/...), so the sdist took in build/.
+/work/
+/build/
+/.venv/
+/dist/
+/runs/
 __pycache__/
 *.egg-info/
 .pytest_cache/
-dist/
-runs/
 .DS_Store

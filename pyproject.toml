@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hspf-bmi"
-version = "0.1.0"
+version = "0.1.1"
 description = "HSPF through the Basic Model Interface (BMI 2.0), paused at each window inside one unbroken HSPF run, in SI units"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -49,8 +49,10 @@ packages = ["src/hspf_bmi"]
 "tools/include_case.py" = "hspf_bmi/_assets/tools/include_case.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "fortran", "tools", "tests", "docs", "README.md", "COMPATIBILITY.md", "CHANGELOG.md",
-           "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CITATION.cff", "LICENSE"]
+# anchored at the project root, so "src" can't also match build/src (RESPEC's source, after a build)
+include = ["/src", "/fortran", "/tools", "/tests", "/docs", "/README.md", "/COMPATIBILITY.md", "/CHANGELOG.md",
+           "/CONTRIBUTING.md", "/CODE_OF_CONDUCT.md", "/CITATION.cff", "/LICENSE"]
+exclude = ["/build", "/work", "/runs", "/dist"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

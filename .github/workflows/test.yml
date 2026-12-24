@@ -49,6 +49,10 @@ jobs:
           HSPFBMI_REQUIRE: "1"
         # a stuck test fails with its traceback after 10 minutes, and the run still reports every other test
         run: uv run --no-sync pytest -q -rs -p no:warnings --timeout=600 --durations=10
+      - name: The source distribution holds only tracked files (built with build/ present)
+        run: |
+          uv build --sdist -q -o sdist-check
+          uv run --no-sync python tools/check_sdist.py sdist-check/*.tar.gz
       - name: hspf-bmi build
         env:
           HSPFBMI_HOME: ${{ runner.temp }}/hspf-bmi-home
