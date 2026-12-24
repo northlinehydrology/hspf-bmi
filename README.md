@@ -143,8 +143,7 @@ Cameron County, Texas models (71 operations, built with HSPF 12.5) was stepped d
 Each UCI writes the HBN records and warnings stock HSPF writes from the same inputs, byte for byte. WDM values differ
 only within WDM's own compression tolerance (1e-8). The lower valley reads the upper
 valley's outflow from the WDM file: over the 75 years, one hourly value moved by the tolerance changes two of its
-monthly totals by one bit. The wrapper can't yet read the Cameron County UCIs' dates and step, so a copy with those
-two lines rewritten was run.
+monthly totals by one bit. The Cameron County UCI runs as published.
 
 Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`, `tests/test_inflows.py`,
 `tests/test_run_folders.py`):

@@ -136,7 +136,7 @@ missing values after their last value. In the stepped run's file and the publish
 through END agree within the tolerance. Which write leaves the missing values was not traced. The check compares the
 dates both files hold and requires the rest to be missing.
 
-### The wrapper refuses all nine Cameron County UCIs
+### 0.1.1 refused all nine Cameron County UCIs
 
 All nine write GLOBAL's dates and the ingroup's step with spaces, where RESPEC's test models and the Salinas UCIs
 use `/` and `:`:
@@ -147,10 +147,11 @@ use `/` and `:`:
 ```
 
 HSPF reads both in fixed columns, so it doesn't care what separates the fields: GLOBAL with `(10X,I8,4(1X,I2),5X,I8,
-4(1X,I2))` (`HRINGEN.FOR`, `GLOBLK`) and the step with `(30X,I2,1X,I2)` (`HRINGEN.FOR`, `SEQBLK`). `read_uci`
-(`src/hspf_bmi/bmi.py`) reads them with regular expressions that need `/` between the date's fields and two digits
-after the colon. So `HspfBmi.initialize` stops with `ValueError: can't read the UCI date '2022 01  1  1  0'`, and
-with the date fixed it would stop again with an `IndexError`, since no INDELT is found. A minimal reproduction:
+4(1X,I2))` (`HRINGEN.FOR`, `GLOBLK`) and the step with `(30X,I2,1X,I2)` (`HRINGEN.FOR`, `SEQBLK`). In 0.1.1
+`read_uci` (`src/hspf_bmi/bmi.py`) read them with regular expressions that needed `/` between the date's fields and
+two digits after the colon. So `HspfBmi.initialize` stopped with `ValueError: can't read the UCI date '2022 01  1  1
+0'`, and with the date fixed it would have stopped again with an `IndexError`, since no INDELT was found. A minimal
+reproduction:
 
 ```python
 from pathlib import Path
@@ -160,21 +161,14 @@ uci = Path("min.uci")
 uci.write_text("RUN\nGLOBAL\n  START       2022 01  1  1  0  END    2023 12 31 24  0\nEND GLOBAL\n"
                "OPN SEQUENCE\n    INGRP              INDELT  1: 0\n      PERLND     101\n    END INGRP\n"
                "END OPN SEQUENCE\nEND RUN\n")
-read_uci(uci)  # ValueError: can't read the UCI date '2022 01  1  1  0'
+read_uci(uci)  # 0.1.1: ValueError: can't read the UCI date '2022 01  1  1  0'
+               # 0.2.0: start 2022-01-01 01:00, end 2024-01-01 00:00, indelt [60]
 ```
 
-The fix is to read both as HSPF does, in its columns, with HSPF's defaults for blank fields. It is left out of this
-branch because `bmi.py` is being changed in the open pull requests, which all still have the same regular
-expressions. The check here ran a copy of `Ditch1.uci` with the two lines rewritten in the usual form, a change to
-the file's text only:
-
-```
-  START       2022/01/01 01:00  END    2023/12/31 24:00
-    INGRP              INDELT 01:00
-```
-
-Stock HSPF writes the same results from the copy as from the original: `Ditch1_Output.wdm` has the same series and
-`hspf90.dat` is identical. Only the `.ech`, which echoes the UCI's lines, differs.
+0.2.0's `read_uci` reads both as HSPF does, in its columns, with HSPF's defaults for blank fields. The comparisons
+above were first made from a copy of `Ditch1.uci` with the two lines rewritten in the usual form (`2022/01/01 01:00`
+to `2023/12/31 24:00`, `INDELT 01:00`), a change to the file's text only. Run again from the published `Ditch1.uci`,
+daily and hourly, they are the same.
 
 ### The wrapper's rules
 
@@ -253,8 +247,6 @@ for a shorter check. `--reference` compares the native run's WDM file with the p
 
 ## Open items
 
-- `read_uci` should read GLOBAL's dates and INDELT in HSPF's columns, so that UCIs like Cameron County's are taken
-  as they are.
 - `hspf_bmi.outputs.compare_file` could report a WDM file within WDM's compression tolerance as such. The standard
   tests' table would then need no entry for TEST16's WDM file if TEST13 and TEST16 join it.
 - The other eight Cameron County models were not run. Two of them (`NMD` and `Port`) read other models' output
