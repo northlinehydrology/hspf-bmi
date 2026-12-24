@@ -31,7 +31,6 @@ the run's initial point (docs/feasibility.md explains why that matters).
 from __future__ import annotations
 
 import argparse
-import collections
 import json
 import os
 import re
@@ -40,13 +39,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+from hspf_bmi.outputs import compare_file
+
 ROOT = Path(__file__).resolve().parents[1]
 SEQUENCE = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "15"]
 DEFAULT_TESTS = ["04", "05", "06", "07", "08", "09", "10", "11", "15"]
 START_LINE = "  START       1976              END    1976"
 LATE_LINE = "  START       1976/01/02        END    1976/12/31"
 TIMEOUT = 900
-PAGE_FILES = (".out", ".ech", ".eng", ".met")  # HSPF's printed reports, a page at a time
 # TEST10 writes nothing to its WDM file from the run itself, so WOUT10 adds output to four datasets TEST10 does not
 # read (written earlier by TEST01 and TEST02): an hourly reach outflow and three daily totals HSPF aggregates
 WOUT10_TARGETS = """EXT TARGETS
@@ -58,65 +58,6 @@ IMPLND   1 IWATER SURO                SUM  WDM    119 FLOW     ENGL AGGR REPL
 RCHRES   4 HYDR   VOL                 AVER WDM    136 FLOW     ENGL AGGR REPL
 END EXT TARGETS
 """
-
-
-def page_blocks(path: Path, kind: str) -> collections.Counter:
-    text = path.read_text(errors="replace").replace("\r", "")
-    if kind == "ech":
-        sep = r"\n(?= \*{20,}\n \*\s+\*\n \*  (?:ERROR|WARNING))"
-    else:
-        sep = r"\n(?=1\n)"  # a page starts with a form feed control "1" in column 1
-    return collections.Counter(re.split(sep, text))
-
-
-def hbn_records(path: Path) -> list[bytes]:
-    """Records of an .hbn file as HBINUX writes it: a 0xFD byte, then for each record a 4-byte length field
-    (length * 4 + 3, little-endian), the record, and a 1- to 3-byte back-pointer (PAKLEN)."""
-    b = path.read_bytes()
-    if b[:1] != b"\xfd":
-        raise ValueError(f"{path} does not start with 0xFD")
-    i, out = 1, []
-    while i < len(b):
-        n = int.from_bytes(b[i : i + 4], "little") >> 2
-        out.append(b[i + 4 : i + 4 + n])
-        back = (n + 4) * 4 + 1
-        i += 4 + n + (3 if back >= 65536 else 2 if back >= 256 else 1)
-    return out
-
-
-def compare_file(a: Path, b: Path) -> str:
-    if not b.exists():
-        return "missing"
-    if a.read_bytes() == b.read_bytes():
-        return "identical"
-    suffix = a.suffix.lower()
-    if suffix in PAGE_FILES:
-        kind = "ech" if suffix == ".ech" else "out"  # .ech: warning blocks; the others: pages
-        if page_blocks(a, kind) == page_blocks(b, kind):
-            return "reordered"
-    elif suffix == ".hbn":
-        if collections.Counter(hbn_records(a)) == collections.Counter(hbn_records(b)):
-            return "reordered"
-    elif suffix == ".wdm":
-        if same_wdm_series(a, b):
-            return "same series"
-    return "differs"
-
-
-def same_wdm_series(a: Path, b: Path) -> bool:
-    """True if two WDM files hold the same datasets with the same attributes, dates and values. A WDM file's blocks
-    are laid out in the order they are written, so a dataset written window by window takes a different layout
-    from one written in one piece."""
-    from wdmtoolbox import wdmtoolbox as w  # dev dependency
-
-    da, db = w.listdsns(str(a)), w.listdsns(str(b))
-    if list(da) != list(db) or any(str(da[k]) != str(db[k]) for k in da):
-        return False
-    for dsn in da:
-        x, y = w.extract(f"{a},{dsn}"), w.extract(f"{b},{dsn}")
-        if not (x.index.equals(y.index) and x.values.tobytes() == y.values.tobytes()):
-            return False
-    return True
 
 
 def run_native(exe: Path, cwd: Path, uci: str) -> dict:
