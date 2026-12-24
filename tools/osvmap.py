@@ -20,11 +20,12 @@ import subprocess
 import sys
 import tempfile
 
-# operation type -> include files read (each also carries the operation's general part)
+# operation type -> include files read, one per section the wrapper reads (each also carries the operation's
+# general part): PWATER, PSTEMP, PWTGAS, SEDMNT; IWATER, IWTGAS, SOLIDS; HYDR, HTRCH, SEDTRN, OXRX, NUTRX
 INCLUDES = {
-    "PERLND": ["CPLPW.INC"],
-    "IMPLND": ["CILIW.INC"],
-    "RCHRES": ["CRHHD.INC"],
+    "PERLND": ["CPLPW.INC", "CPLST.INC", "CPLPS.INC", "CPLSE.INC"],
+    "IMPLND": ["CILIW.INC", "CILIG.INC", "CILSL.INC"],
+    "RCHRES": ["CRHHD.INC", "CRHHT.INC", "CRHSE.INC", "CRHOX.INC", "CRHNU.INC"],
 }
 
 
@@ -125,7 +126,14 @@ def main() -> None:
         for inc in files:
             common, types = parse((inc_dir / inc).read_text(errors="replace"))
             for n, (w, k) in offsets(inc_dir, inc, common).items():
-                table[n] = {"word": w, "words": k, "type": types.get(n, implicit(n)), "from": inc}
+                entry = {"word": w, "words": k, "type": types.get(n, implicit(n)), "from": inc}
+                if n not in table:
+                    table[n] = entry
+                elif n.startswith("DUM"):
+                    continue  # HSPF's padding arrays (DUM1, DUMRCH, ...) differ from file to file
+                elif {x: table[n][x] for x in ("word", "words", "type")} != {x: entry[x] for x in ("word", "words", "type")}:
+                    # every file declares the same OSV, so a name sits at one place in all of them
+                    raise SystemExit(f"{optyp} {n}: {table[n]['from']} and {inc} disagree: {table[n]} {entry}")
         result[optyp] = table
     dates = {}
     for num, (optyp, inc) in DATES.items():

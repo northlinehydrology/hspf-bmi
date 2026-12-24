@@ -3,7 +3,8 @@
 Tests that run HSPF need the build ($HSPFBMI_BUILD, default build/ in this checkout; `hspf-bmi build` writes the
 same layout to its own folder): build/stock/hspf, the stepping build build/step/hspf, build/hspfmsg.wdm,
 build/osvmap.json and the source with its tests in build/src. Without it they are skipped, or fail with
-HSPFBMI_REQUIRE=1. None of it is in this repository.
+HSPFBMI_REQUIRE=1. None of it is in this repository. TEST12 and TEST14, which write HEC-DSS files, run only with a
+build made with HSPFBMI_DSS=1 (build/dssdump marks it).
 
 RESPEC's standard tests share one WDM file and each reads what earlier ones wrote, so each test starts from the
 files the tests before it leave, run with stock HSPF: TEST10, the model most tests use, from TEST01-03's.
@@ -24,12 +25,36 @@ BUILD = Path(os.environ.get("HSPFBMI_BUILD", ROOT / "build"))
 EXE = ".exe" if os.name == "nt" else ""
 STOCK, STEP = BUILD / "stock" / f"hspf{EXE}", BUILD / "step" / f"hspf{EXE}"
 REQUIRE = os.environ.get("HSPFBMI_REQUIRE") == "1"  # CI: fail, not skip, without the build
-# RESPEC's standard tests in the order they run: each reads what the ones before it wrote to the shared WDM file
-SEQUENCE = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "15"]
+DSSDUMP = BUILD / f"dssdump{EXE}"  # only in a build with HEC-DSS (HSPFBMI_DSS=1)
+DSS = DSSDUMP.is_file()
+# RESPEC's standard tests in the order they run: each reads what the ones before it wrote to the shared WDM file.
+# TEST12 and TEST14 write HEC-DSS files, so they run only in a build with HEC-DSS.
+SEQUENCE = [t for t in ("01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16")
+            if DSS or t not in ("12", "14")]
 
 
 def have_build() -> bool:
     return STOCK.is_file() and STEP.is_file() and (BUILD / "osvmap.json").is_file()
+
+
+def dss_series(dss: Path, uci: Path) -> str:
+    """The time series a DSS file holds under every pathname the UCI's PATHNAMES block names, over the UCI's start
+    year, as build/dssdump prints them. heclib stamps the time of every write into a DSS file, so two runs that write
+    the same values give different bytes and the same series."""
+    lines = [ln.rstrip() for ln in uci.read_text(errors="replace").splitlines()]
+    block = lines[lines.index("PATHNAMES") + 1: lines.index("END PATHNAMES")]
+    paths = [ln[ln.index("/"):].rstrip() for ln in block if "/" in ln and not ln.lstrip().startswith("<")]
+    year = int(re.search(r"^\s*START\s+(\d{4})", "\n".join(lines), re.M)[1])
+    days = 366 if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 365
+    out = []
+    for path in paths:
+        m = re.fullmatch(r"(\d+)(MIN|HOUR|DAY)", path.split("/")[5])
+        count = days * 1440 // (int(m[1]) * {"MIN": 1, "HOUR": 60, "DAY": 1440}[m[2]]) if m else days
+        p = subprocess.run([str(DSSDUMP), dss.name, f"01JAN{year}", "2400", str(count), path], cwd=dss.parent,
+                           text=True, capture_output=True, timeout=120)
+        assert p.returncode == 0, p.stderr
+        out.append(p.stdout)
+    return "".join(out)
 
 
 def need_build() -> None:
@@ -57,6 +82,22 @@ def base_inputs(dest: Path) -> Path:
     return dest
 
 
+# TEST10 with two EXT SOURCES entries into reach inflows, each with a factor of 0, so that as built they add nothing:
+# reach inflows HspfBmi can set. WDM 39 (hourly) into reach 1, which HSPF moves from its one read of the dataset, and
+# WDM 140 (daily, divided over the hours) into reach 4, which HSPF reads on its own
+BOUND10_ENTRIES = ("WDM     39 PREC     ENGLZERO       0.0SAME RCHRES   1     INFLOW IVOL\n"
+                   "WDM    140 CLND     ENGL           0.0DIV  RCHRES   4     INFLOW IVOL\n")
+
+
+def with_entries(folder: Path, name: str, entries: str = BOUND10_ENTRIES) -> Path:
+    """TEST10 with ``entries`` added to its EXT SOURCES block, as ``name``.UCI in folder (its output files named
+    after it)."""
+    text = (folder / "TEST10.UCI").read_text()
+    text = text.replace("END EXT SOURCES", entries + "END EXT SOURCES", 1).replace("test10.", f"{name.lower()}.")
+    (folder / f"{name}.UCI").write_text(text)
+    return folder / f"{name}.UCI"
+
+
 def run_stock(folder: Path, uci: str) -> None:
     # HSPF's batch program reads the UCI file's name from standard input
     p = subprocess.run([str(STOCK)], cwd=folder, input=uci + "\n", text=True, capture_output=True, timeout=600)
@@ -78,7 +119,7 @@ def prepared(tmp_path_factory) -> Path:
 @pytest.fixture(scope="session")
 def standard_states(tmp_path_factory) -> dict[str, Path]:
     """The folder each standard test starts from: RESPEC's inputs after every test before it, run with stock
-    HSPF. Keyed by test number, "04" to "15"."""
+    HSPF. Keyed by test number, "04" to "16"."""
     need_build()
     root = tmp_path_factory.mktemp("states")
     state = base_inputs(root / "state")

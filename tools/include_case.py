@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 INCLUDE = re.compile(r"^[^cC*!].*?\bINCLUDE\s+'([^']+)'", re.I)
-SOURCES = {".for", ".f", ".inc", ".f90"}
+SOURCES = {".for", ".f", ".inc", ".f90", ".h"}  # .h: the HEC-DSS library's include files
 
 
 def included(dirs: list[Path]) -> set[str]:

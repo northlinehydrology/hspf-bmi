@@ -6,8 +6,8 @@ that an HSPF watershed model can be stepped day by day with the other models of 
 through the wrapper, HSPF gives the same output as stock HSPF on the same machine.** The rules below follow from
 that.
 
-PERLND, IMPLND and RCHRES water are exposed now; water quality variables are next. Issues and discussion are
-welcome.
+PERLND, IMPLND and RCHRES water, temperature, sediment, dissolved oxygen and nutrients are exposed now; the
+constituents a UCI names (CONS, GQUAL, PQUAL, IQUAL) are next. Issues and discussion are welcome.
 
 ## Ways to contribute
 
