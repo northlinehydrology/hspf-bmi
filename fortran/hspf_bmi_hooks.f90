@@ -32,6 +32,9 @@
 !   dump <path>            every operation's OSV words, as a stream file
 !   tsi <key>              time series instruction <key> (TSGPM(:, key)): its 220 words, as 8 hex digits each
 !   tsetz <key> <w> <hex>  set word <w> of time series instruction <key> from 8 hex digits
+!   wdmstart <key>         for an instruction that reads a WDM file: WDATIM's return code and the start of its
+!                          dataset's data (6 integers). WDATIM reads the dataset's label, not its values, so it leaves
+!                          the state WDTGET keeps between reads alone
 !
 ! A REAL travels as its bit pattern (getz/setz), so a value read and set back
 ! is the same to the bit. TSGET copies each instruction from TSGPM at every
@@ -41,7 +44,7 @@
 module hspf_bmi_serve
   implicit none
   private
-  public :: window_minutes, serve, lastkeys
+  public :: window_minutes, serve, lastkeys, wdmunits
 
   ! HSPF's in-memory OSV and OSUP files (posvm.inc/cosvm.inc, cosupm.inc)
   integer, parameter :: posvsz = 30000, maxosp = 1021
@@ -58,6 +61,8 @@ module hspf_bmi_serve
 
   ! keys of the ingroup paused last
   integer, save :: lastkeys(2) = 0
+  ! the WDM files' units (FILES(11:14)), from EXT_UPDATE
+  integer, save :: wdmunits(4) = 0
 
 contains
 
@@ -86,7 +91,7 @@ contains
     integer, intent(in) :: fopkey, lopkey
     character(len=512) :: line, path
     character(len=8) :: cmd
-    integer :: rec, off, ios, k, ival, d(5), u, j, w
+    integer :: rec, off, ios, k, ival, d(5), u, j, w, retcod, strt(6), stop(6), tstep, tcode
 
     lastkeys = [fopkey, lopkey]
     ! the date the ingroup's first operation keeps in its OSV; date_word, from tools/osvmap.py, gives where each
@@ -168,6 +173,19 @@ contains
         else
           write (*, '(a)') '@hspfbmi error bad_tsetz'
         end if
+      case ('wdmstart')
+        ! the WDM file from VOLCOD (-1 to -4) and the dataset FILE (words 3 and 4 of COMMON /SCRTCH/)
+        read (line, *, iostat=ios) cmd, rec
+        if (ios == 0 .and. inside_ts(rec, 1)) then
+          if (tsgpm(3, rec) < 0 .and. tsgpm(3, rec) >= -4) then
+            call wdatim(wdmunits(-tsgpm(3, rec)), tsgpm(4, rec), strt, stop, tstep, tcode, retcod)
+            write (*, '(a,7i8)') '@hspfbmi val ', retcod, strt
+          else
+            write (*, '(a)') '@hspfbmi error not_a_wdm_read'
+          end if
+        else
+          write (*, '(a)') '@hspfbmi error bad_address'
+        end if
       case ('dump')
         ! list-directed input stops at '/', so the path is the rest of the line
         path = adjustl(line(index(line, 'dump') + 4:))
@@ -216,9 +234,10 @@ subroutine hspf_ini(delt, opst, opnd, opntab, exupfg, extwid)
 end subroutine hspf_ini
 
 subroutine ext_update(wdmsfl, fopkey, lopkey, osupm)
-  use hspf_bmi_serve, only: serve
+  use hspf_bmi_serve, only: serve, wdmunits
   implicit none
   integer, intent(in) :: wdmsfl(5), fopkey, lopkey
   integer, intent(in) :: osupm(11, lopkey)
+  wdmunits = wdmsfl(1:4)
   call serve('pause', fopkey, lopkey)
 end subroutine ext_update
