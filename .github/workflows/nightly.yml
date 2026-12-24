@@ -2,6 +2,11 @@
 #
 # locked: test.yml again, every job of it, on uv.lock's dependencies with no push, so a change in GitHub's runners or
 #   compilers shows up.
+# latest: the newest release of every dependency the package allows, on the oldest and newest supported Python, so
+#   an upstream release (numpy, bmipy, wdmtoolbox) that breaks the package shows up before users hit it.
+# published: the Salinas Valley Watershed Model (USGS, 1,506 operations), its first year stock and through HspfBmi
+#   daily, every file compared (tests/test_real_model.py). Its data release is 263 MB, too much for every push; the
+#   archive is cached by its checksum, so ScienceBase is asked for it only when the cache is gone.
 # bmi-tester: CSDMS's BMI conformance tests from the newest commit on bmi-tester's main, past the one pyproject.toml
 #   pins, as an early warning of a change in what the tests ask. Not pinned; a failure here doesn't fail the run.
 
@@ -19,6 +24,90 @@ defaults:
 jobs:
   locked:
     uses: ./.github/workflows/test.yml
+
+  latest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+        python: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    name: Newest dependencies, Python ${{ matrix.python }} on ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: gfortran (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q gfortran && gfortran --version | head -1
+      - if: runner.os != 'Linux'
+        uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+          version: 13
+      - name: Build stock HSPF and the stepping build from RESPEC's source
+        run: tools/build_hspf.sh build
+      - uses: astral-sh/setup-uv@v5
+      - name: The newest release of every dependency, not uv.lock's
+        run: |
+          uv sync --upgrade --python "${{ matrix.python }}"
+          uv pip list
+      - name: The package's tests
+        env:
+          HSPFBMI_REQUIRE: "1"
+        run: uv run --no-sync pytest -q -rs -p no:warnings --timeout=600
+
+  published:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    name: Salinas Valley model (USGS), first year
+    env:
+      # SVWM_Simulation_wy1948-2022.7z in Hevesi and others, 2025, doi:10.5066/P9FJAWC4 (docs/real-models.md)
+      SALINAS_ITEM: 6538101fd34ee4b6e05bba1e
+      SALINAS_FILE: SVWM_Simulation_wy1948-2022.7z
+      SALINAS_SHA256: 4d8037e5b90ddbe50b7aab4a062bb5d7c9ca345c8aab7bb775ce38567a5f161e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: gfortran and 7-Zip
+        run: sudo apt-get update -q && sudo apt-get install -y -q gfortran p7zip-full && gfortran --version | head -1
+      - name: Build stock HSPF and the stepping build from RESPEC's source
+        run: tools/build_hspf.sh build
+      - uses: astral-sh/setup-uv@v5
+      - name: Python, the package and the test tools from uv.lock
+        run: uv sync --locked
+      - name: The model's archive, cached by its checksum
+        id: archive
+        uses: actions/cache@v4
+        with:
+          path: salinas.7z
+          key: salinas-${{ env.SALINAS_SHA256 }}
+      - name: Download the archive from ScienceBase
+        if: steps.archive.outputs.cache-hit != 'true'
+        run: |
+          url=$(curl -fsS --retry 3 "https://www.sciencebase.gov/catalog/item/$SALINAS_ITEM?format=json" |
+                python3 -I -c "import json, os, sys; print(next(f['downloadUri'] for f in json.load(sys.stdin)['files'] if f['name'] == os.environ['SALINAS_FILE']))")
+          curl -fsSL --retry 3 -o salinas.7z "$url"
+      - name: Check the archive and keep what the check reads
+        run: |
+          echo "$SALINAS_SHA256  salinas.7z" | sha256sum -c -
+          7z x -y -o"$RUNNER_TEMP/archive" salinas.7z > /dev/null
+          top=$(dirname "$(find "$RUNNER_TEMP/archive" -name USVS.uci | head -1)")
+          model="$RUNNER_TEMP/salinas"
+          mkdir -p "$model/output"
+          mv "$top/USVS.uci" "$top/LSVS.uci" "$top/input" "$model/"
+          mv "$top/output/SVWM.wdm" "$model/output/"
+          rm -rf "$RUNNER_TEMP/archive"
+          echo "HSPFBMI_SALINAS=$model" >> "$GITHUB_ENV"
+          ls -R "$model"
+      - name: The Salinas model, stock and stepped daily, every file compared
+        env:
+          HSPFBMI_REQUIRE: "1"
+        run: uv run --no-sync pytest -q -rs -p no:warnings --timeout=1500 tests/test_real_model.py
 
   bmi-tester:
     continue-on-error: true
