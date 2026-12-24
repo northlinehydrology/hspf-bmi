@@ -19,8 +19,8 @@ Runs:
 
 Every file the native run wrote (new, or changed from the model folder) is compared with the same file from each
 other run by hspf_bmi.outputs.compare_file: identical, reordered, same series (WDM files) or differs. A WDM file
-whose values differ by no more than WDM's own compression tolerance allows (2e-8, WDM_TOLR below) is "within WDM
-tolerance". A printer file
+whose values differ by no more than WDM's own compression tolerance allows (2e-8, WDM_TOLR below), and whose datasets
+end on other dates only by a block of missing values, is "within WDM tolerance". A printer file
 under another suffix (HSPF writes reports to a unit missing from FILES as hspf90.dat) is compared page by page, as
 .out files are. A WDM file that differs is compared dataset by dataset, with each dataset's largest difference and
 its date.
@@ -165,18 +165,28 @@ def wdm_diff(a: Path, b: Path) -> dict:
         x, y = w.extract(f"{a},{dsn}"), w.extract(f"{b},{dsn}")
         if x.index.equals(y.index) and x.values.tobytes() == y.values.tobytes():
             continue
+        entry = {}
         if not x.index.equals(y.index):
-            out["differ"][dsn] = {"dates": [str(x.index[0]), str(x.index[-1]), len(x), str(y.index[0]),
-                                            str(y.index[-1]), len(y)]}
-            continue
+            # compare the dates both hold; dates only one holds must be missing values (a WDM file can carry a
+            # block of missing values past the last value written)
+            entry["dates"] = [str(x.index[0]), str(x.index[-1]), len(x), str(y.index[0]), str(y.index[-1]), len(y)]
+            both = x.index.intersection(y.index)
+            extra = [x.drop(both), y.drop(both)]
+            entry["extra_missing"] = all(bool(e.isna().all().all()) for e in extra)
+            x, y = x.loc[both], y.loc[both]
         xv, yv = x.values[:, 0].astype(float), y.values[:, 0].astype(float)
         d = np.abs(xv - yv)
+        if len(d) == 0 or not np.isfinite(d).any():
+            out["differ"][dsn] = entry
+            continue
         i = int(np.nanargmax(d))
         scale = max(float(np.nanmax(np.abs(xv))), 1e-30)
-        out["differ"][dsn] = {"max_abs": float(d[i]), "max_rel_to_series_max": float(d[i] / scale),
-                              "at": str(x.index[i]), "values": len(xv), "n_differ": int((d > 0).sum())}
+        entry.update({"max_abs": float(d[i]), "max_rel_to_series_max": float(d[i] / scale), "at": str(x.index[i]),
+                      "values": len(xv), "n_differ": int((d > 0).sum())})
+        out["differ"][dsn] = entry
     out["within_tolerance"] = bool(out["differ"]) and not out["only_a"] and not out["only_b"] and all(
-        "max_abs" in d and d["max_abs"] <= 2 * WDM_TOLR for d in out["differ"].values())
+        "max_abs" in d and d["max_abs"] <= 2 * WDM_TOLR and d.get("extra_missing", True)
+        for d in out["differ"].values())
     return out
 
 
