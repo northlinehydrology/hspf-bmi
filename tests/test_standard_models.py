@@ -1,8 +1,9 @@
 """RESPEC's standard HSPF test models, each run stock and through the wrapper, every output file compared.
 
 The models are RESPEC's own regression set (test/hspf/standard in its source): PERLND, IMPLND and RCHRES with snow,
-water, sediment, heat, pesticides, nutrients and plankton, special actions, English and metric units, and 30-minute
-to daily steps. Each is run four ways from the same starting files:
+water, sediment, heat, pesticides, nutrients and plankton, multiple canopy layers, special actions (with user-defined
+quantities, conditions and water categories in TEST13), English and metric units, and 30-minute to daily steps. Each
+is run four ways from the same starting files:
 
     native   stock HSPF, one unbroken run
     step0    the stepping build with no window: it must write what stock HSPF writes
@@ -26,10 +27,14 @@ so the test fails on any change, better or worse. The differences listed come fr
 - TEST07 and TEST08: which repeated warnings HSPF prints depends on the inspan; the results don't.
 - TEST15 hourly: the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than
   a day differ. Daily windows match.
+- TEST16's test16.wdm: the values HSPF computes are the same. WDM stores a value that is within the dataset's
+  compression tolerance (1e-8) of the one before it in the same write as a repeat of that value, and HSPF writes once
+  per inspan, so a write that starts between the two keeps the value as computed. That happens twice in TEST16's
+  daily canopy evaporation; LATE16 has no such pair and matches.
 
 LATE<nn> is TEST<nn> with START moved to 1976/01/02. WOUT10 is TEST10 writing four of its series to the WDM file
 (tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 need HEC-DSS, which the
-build leaves out; TEST13 and TEST16 don't finish with this build (docs/feasibility.md, open items).
+build leaves out.
 """
 
 from __future__ import annotations
@@ -59,7 +64,8 @@ RCHRES   4 HYDR   VOL                 AVER WDM    136 FLOW     ENGL AGGR REPL
 END EXT TARGETS
 """
 
-MODELS = [f"{kind}{t}" for t in ("04", "05", "06", "07", "08", "09", "10", "11", "15") for kind in ("TEST", "LATE")]
+MODELS = [f"{kind}{t}" for t in ("04", "05", "06", "07", "08", "09", "10", "11", "13", "15", "16")
+          for kind in ("TEST", "LATE")]
 MODELS.insert(MODELS.index("LATE10") + 1, "WOUT10")
 RUNS = ["step0", "daily", "hourly"]
 R, D, S = "reordered", "differs", "same series"
@@ -91,6 +97,12 @@ EXPECTED: dict[str, dict[str, dict[str, str]]] = {
                "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
     "LATE15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R},
                "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
+    "TEST13": {"hourly": "refused"},
+    "LATE13": {"hourly": "refused"},
+    "TEST16": {"step0": {"test16.wdm": S, "test2.wdm": S},
+               **_same({"test16.hbn": R, "test16.out": R, "test16.wdm": D, "test2.wdm": S})},
+    "LATE16": {"step0": {"test16.wdm": S, "test2.wdm": S},
+               **_same({"test16.hbn": R, "test16.out": R, "test16.wdm": S, "test2.wdm": S})},
 }
 
 

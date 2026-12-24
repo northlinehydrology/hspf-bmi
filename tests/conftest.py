@@ -24,8 +24,9 @@ BUILD = Path(os.environ.get("HSPFBMI_BUILD", ROOT / "build"))
 EXE = ".exe" if os.name == "nt" else ""
 STOCK, STEP = BUILD / "stock" / f"hspf{EXE}", BUILD / "step" / f"hspf{EXE}"
 REQUIRE = os.environ.get("HSPFBMI_REQUIRE") == "1"  # CI: fail, not skip, without the build
-# RESPEC's standard tests in the order they run: each reads what the ones before it wrote to the shared WDM file
-SEQUENCE = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "15"]
+# RESPEC's standard tests in the order they run: each reads what the ones before it wrote to the shared WDM file.
+# TEST12 and TEST14 read or write HEC-DSS, which the build leaves out.
+SEQUENCE = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "13", "15", "16"]
 
 
 def have_build() -> bool:
@@ -78,7 +79,7 @@ def prepared(tmp_path_factory) -> Path:
 @pytest.fixture(scope="session")
 def standard_states(tmp_path_factory) -> dict[str, Path]:
     """The folder each standard test starts from: RESPEC's inputs after every test before it, run with stock
-    HSPF. Keyed by test number, "04" to "15"."""
+    HSPF. Keyed by test number, "04" to "16"."""
     need_build()
     root = tmp_path_factory.mktemp("states")
     state = base_inputs(root / "state")

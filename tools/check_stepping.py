@@ -18,8 +18,7 @@ and compares each file the native run wrote with the same file from the other ru
     differs     anything else
 
 The standard tests share their WDM file and each reads what earlier tests wrote, so the tests before each one are run
-first with stock HSPF. TEST12 and TEST14 need HEC-DSS, which this build leaves out; TEST13 and TEST16 do not finish
-with this build (an open item in docs/feasibility.md), so none of them is run by default.
+first with stock HSPF. TEST12 and TEST14 need HEC-DSS, which this build leaves out, so neither is run.
 
 With TEST10 it also runs WOUT10: TEST10 writing four of its series to the WDM file, which no standard test with an
 ingroup does.
@@ -42,8 +41,8 @@ from pathlib import Path
 from hspf_bmi.outputs import compare_file
 
 ROOT = Path(__file__).resolve().parents[1]
-SEQUENCE = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "15"]
-DEFAULT_TESTS = ["04", "05", "06", "07", "08", "09", "10", "11", "15"]
+SEQUENCE = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "13", "15", "16"]
+DEFAULT_TESTS = ["04", "05", "06", "07", "08", "09", "10", "11", "13", "15", "16"]
 START_LINE = "  START       1976              END    1976"
 LATE_LINE = "  START       1976/01/02        END    1976/12/31"
 TIMEOUT = 900
