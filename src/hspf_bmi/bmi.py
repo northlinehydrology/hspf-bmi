@@ -34,6 +34,10 @@ _IN_USE: set[Path] = set()
 IN = 0.0254  # m per inch
 FT = 0.3048
 CFS = FT**3  # m3 per ft3
+TON_AC = 907.18474 / 4046.8564224  # kg m-2 per short ton per acre
+KCAL = 4186.8  # J per kcal (International Table calorie, which HSPF's BTU print factors match)
+RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m3 (HRCHHTR.FOR, HTPRT)
+UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
 
 
 @dataclass(frozen=True)
@@ -43,13 +47,24 @@ class Spec:
     name: str
     optype: str
     word: str  # the variable's name in HSPF's include file (tools/osvmap.py)
-    kind: str  # states: "depth", "volume", "length"; fluxes: "depth_rate", "volume_rate", "flow"
+    kind: str  # its internal unit, for _factor and UNITS
     settable: bool = False
     layers: int = 1  # words summed (PERLND's canopy has five layers)
+    section: str = ""  # the HSPF section the word belongs to (FLAGS); blank is the operation type's water section
+    index: int = 0  # the element of an array word, from 0 (RCHRES SSED: sand 0, silt 1, clay 2, total 3)
+    option: str = ""  # a flag within the section that must also be on (NUTRX's TAMFG, NO2FG and PO4FG)
+
+    @property
+    def flag_section(self) -> str:
+        return self.section or WATER[self.optype]
 
 
-# Section flags: a variable is NaN, and cannot be set, where its section is off in the ACTIVITY table
-FLAGS = {"PERLND": "PWATFG", "IMPLND": "IWATFG", "RCHRES": "HYDRFG"}
+# Section flags: a variable is NaN, and cannot be set, where its section is off in the ACTIVITY table (or its
+# option flag is off)
+WATER = {"PERLND": "PWATER", "IMPLND": "IWATER", "RCHRES": "HYDR"}
+FLAGS = {"PWATER": "PWATFG", "PSTEMP": "PSTFG", "PWTGAS": "PWGFG", "SEDMNT": "SEDFG",
+         "IWATER": "IWATFG", "IWTGAS": "IWGFG", "SOLIDS": "SLDFG",
+         "HYDR": "HYDRFG", "HTRCH": "HTFG", "SEDTRN": "SEDFG", "OXRX": "OXFG", "NUTRX": "NUTFG"}
 
 SPECS = [
     # PERLND, section PWATER
@@ -95,14 +110,30 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     over HSPF's last interval, so a rate divides by the interval."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
+    vol = CFS if english else 1.0
     return {
         "depth": IN,
         "depth_rate": IN * per_s,
         "length": FT if english else 1.0,
-        "volume": CFS if english else 1.0,
-        "volume_rate": (CFS if english else 1.0) * per_s,
-        "flow": CFS if english else 1.0,
+        "volume": vol,
+        "volume_rate": vol * per_s,
+        "flow": vol,
     }[kind]
+
+
+def _word(spec: Spec, info: dict) -> int:
+    """The OSV word (1-based) of a variable: its name's word in HSPF's include file, plus its element of an array."""
+    if spec.index >= info["words"] // (2 if info["type"] == "DOUBLE PRECISION" else 1):
+        raise IndexError(f"{spec.word}({spec.index + 1}) is past the array's end")
+    return info["word"] + spec.index * (2 if info["type"] == "DOUBLE PRECISION" else 1)
+
+
+def _si(raw: np.ndarray, factor: float) -> float:
+    """HSPF's words (summed, for a layered store) in SI; NaN for HSPF's undefined value, -1.0E30, which it gives an
+    outflow temperature or concentration over an interval with no outflow (HPERGAS.FOR, HIMPGAS.FOR)."""
+    if (raw <= UNDEF).any():
+        return np.nan
+    return float(raw.sum()) * factor
 
 
 def _osvmap(hspf: Path) -> dict:
@@ -298,9 +329,10 @@ class HspfBmi(Bmi):
                 continue
             words = self._osv[spec.optype]
             uu = words["UUNITS"]["word"]
-            flag = words[FLAGS[spec.optype]]["word"]
+            flags = [words[FLAGS[spec.flag_section]]["word"]] + ([words[spec.option]["word"]] if spec.option else [])
             factor = np.array([_factor(spec.kind, int(state[op][uu - 1]), self._engine.delt) for op in members])
-            active = np.array([state[op][flag - 1] == 1 for op in members])
+            # an option flag sits inside its section's part of the OSV, so it is read only if the section is on
+            active = np.array([all(f <= len(state[op]) and state[op][f - 1] == 1 for f in flags) for op in members])
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active)
 
     def _fresh(self) -> None:
@@ -317,16 +349,15 @@ class HspfBmi(Bmi):
         at_start = self._engine.pause.time == self._start
         for var in self._vars.values():
             info = self._osv[var.spec.optype][var.spec.word]
-            w = info["word"] - 1
+            w = _word(var.spec, info) - 1
             for i, op in enumerate(var.ops):
                 words = state[op]
                 if not var.active[i] or (at_start and var.spec.kind in FLUXES):
                     var.value[i] = np.nan
                 elif info["type"] == "DOUBLE PRECISION":
-                    var.value[i] = words[w : w + 2].view("<f8")[0] * var.factor[i]
+                    var.value[i] = _si(words[w : w + 2].view("<f8"), var.factor[i])
                 else:
-                    raw = words[w : w + var.spec.layers].view("<f4").astype(np.float64)
-                    var.value[i] = raw.sum() * var.factor[i]
+                    var.value[i] = _si(words[w : w + var.spec.layers].view("<f4").astype(np.float64), var.factor[i])
 
     def _write(self) -> None:
         """Set values into HSPF's OSV before it goes on. Only values that changed since the pause are written, so
@@ -340,11 +371,12 @@ class HspfBmi(Bmi):
                 if not np.isfinite(new[i]) or new[i] == var.value[i]:
                     continue
                 native = new[i] / var.factor[i]
+                w = _word(var.spec, info)
                 if info["type"] == "DOUBLE PRECISION":
                     lo, hi = np.array([native], "<f8").view("<i4")
-                    words = [(info["word"], int(lo)), (info["word"] + 1, int(hi))]
+                    words = [(w, int(lo)), (w + 1, int(hi))]
                 else:
-                    words = [(info["word"], int(np.array([native], "<f4").view("<i4")[0]))]
+                    words = [(w, int(np.array([native], "<f4").view("<i4")[0]))]
                 for word, bits in words:
                     self._engine.set_word(*op.address(word), bits)
         self._pending.clear()
