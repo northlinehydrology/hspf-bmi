@@ -48,13 +48,9 @@ def prepare(folder: Path) -> Path:
     import conftest
 
     if not conftest.have_build():
-        raise SystemExit(f"no HSPF build in {conftest.BUILD} (tools/build_hspf.sh, or set HSPFBMI_BUILD)")
-    base = next((conftest.BUILD / "src").glob("FORTRAN-*")) / "test" / "hspf" / "standard" / "Base"
-    folder.mkdir(parents=True)
-    for f in base.iterdir():
-        if f.suffix.upper() in (".UCI", ".WDM", ".DSS") or re.match(r"TEST\d\dDT\.", f.name, re.I):
-            shutil.copy2(f, folder / f.name)
-    shutil.copy2(conftest.BUILD / "hspfmsg.wdm", folder / "hspfmsg.wdm")
+        raise SystemExit(f"no HSPF build in {conftest.BUILD} (hspf-bmi build or tools/build_hspf.sh, and set "
+                         "HSPFBMI_BUILD)")
+    conftest.base_inputs(folder)
     for t in ("01", "02", "03"):
         conftest.run_stock(folder, f"TEST{t}.UCI")
     return conftest.STEP
