@@ -18,8 +18,8 @@ another. So it exposes what the UCI already has and builds nothing for a particu
   an INGRP block (HSPF runs each in an ingroup of its own), or a time step that is not a whole number of the
   ingroup's step.
 - **What it leaves to the user** are the two places HSPF's own results depend on its inspan layout
-  (`docs/feasibility.md`): input datasets should have a value at the run's first point, and windows shorter than a
-  day differ for the IHM evapotranspiration option. The wrapper does not check either yet.
+  (`docs/feasibility.md`): the run's first WDM read should start inside its dataset's data, and windows shorter
+  than a day differ for the IHM evapotranspiration option. The wrapper does not check either yet.
 
 ## Configuration
 

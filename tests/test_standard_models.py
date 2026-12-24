@@ -21,8 +21,10 @@ EXPECTED lists, for each model and run, every file that is not identical. A file
 so the test fails on any change, better or worse. The differences listed come from HSPF itself, not the wrapper
 (docs/feasibility.md, "What differs and why"):
 
-- TEST05 and TEST11: an input dataset with no value at the run's first point is shifted one interval within HSPF's
-  first inspan only. LATE05 and LATE11, the same models started a day later, match.
+- TEST05 and TEST11: the run's first WDM read starts before its dataset's data, from a dataset with a longer step
+  than the run's, and HSPF's WDM library places that read's values early: unbroken, for GETWDM's first 500 values;
+  stepped, for the first window (docs/upstream-issue-wtgtvl-first-read.md). LATE05 and LATE11, the same models
+  started a day later, match.
 - TEST07 and TEST08: which repeated warnings HSPF prints depends on the inspan; the results don't.
 - TEST15 hourly: the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than
   a day differ. Daily windows match.
