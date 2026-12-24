@@ -46,6 +46,7 @@ packages = ["src/hspf_bmi"]
 "tools/build_hspf.sh" = "hspf_bmi/_assets/tools/build_hspf.sh"
 "tools/osvmap.py" = "hspf_bmi/_assets/tools/osvmap.py"
 "tools/strip_hooks.py" = "hspf_bmi/_assets/tools/strip_hooks.py"
+"tools/include_case.py" = "hspf_bmi/_assets/tools/include_case.py"
 
 [tool.hatch.build.targets.sdist]
 include = ["src", "fortran", "tools", "tests", "docs", "README.md", "COMPATIBILITY.md", "CHANGELOG.md",

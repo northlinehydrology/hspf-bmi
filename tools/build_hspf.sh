@@ -52,6 +52,8 @@ tar -xzf "$TGZ" -C "$B/src"
 SRC="$B/src/FORTRAN-$TAG"
 S="$SRC/lib3.0/SRC"
 D="$SRC/f90apps/Hspf12.5Intel/src"
+# RESPEC's source includes files by names that differ in case from the files (Windows ignores case; Linux doesn't)
+"$PY" -I "$ROOT/tools/include_case.py" "$S/HSPF125" "$S/HSPNODSS" "$S/WDM" "$S/ADWDM" "$S/UTIL" "$S/AIDE" "$D"
 
 shopt -s nullglob
 LIBS="HSPF125 HSPNODSS WDM ADWDM UTIL AIDE"
@@ -89,10 +91,10 @@ mkdir -p "$DRV"
 $FC $FFLAGS -I"$D" -c "$D/HSPFBAT.FOR" -o "$DRV/HSPFBAT.o"
 $FC $FFLAGS -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
 $FC $FFLAGS -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
-$PY -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
+"$PY" -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
 $FC $FFLAGS -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
 # where each operation type keeps its date, for the hooks; the OSV map from the same include files
-$PY -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json" "$DRV/hspf_bmi_dates.inc"
+"$PY" -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json" "$DRV/hspf_bmi_dates.inc"
 $FC $FFLAGS -I"$DRV" -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
 $FC $FFLAGS -I"$DRV" -c "$ROOT/fortran/hspf_bmi_main.f90" -o "$DRV/hspf_bmi_main.o"
 
