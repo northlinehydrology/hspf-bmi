@@ -118,6 +118,15 @@ a run clear of them:
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
 
+Two published USGS models were run the same way with `tools/check_real_model.py`
+([docs/real-models.md](docs/real-models.md)): the Salinas Valley Watershed Model (1,506 operations in two UCIs, 75
+years hourly) and the largest of the Cameron County, Texas models (71 operations, two years hourly, built with HSPF
+12.5). Daily and hourly, each UCI writes the HBN records and warnings stock HSPF writes from the same inputs, byte for
+byte, and WDM values differ only within WDM's own compression tolerance (1e-8). The lower valley reads the upper
+valley's outflow from the WDM file: over the 75 years, one hourly value moved by the tolerance changes two of its
+monthly totals by one bit. The wrapper can't yet read the Cameron County UCIs' dates and step, so a copy with those
+two lines rewritten was run.
+
 Through the BMI (`tests/test_stepping.py`, `tests/test_run_folders.py`):
 
 - values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
@@ -143,7 +152,8 @@ tools/build_hspf.sh      # or, from an installed package: hspf-bmi build
 The build needs bash, curl, tar, Python 3 and gfortran (GCC 13 in CI, 16 on macOS) and writes `build/` (not in the
 repository; `hspf-bmi build` writes the same to `HSPFBMI_HOME` or the platform's data folder): `stock/hspf`,
 `step/hspf`, HSPF's message file, the OSV map and RESPEC's source with its test models. On Windows it runs in an MSYS2
-or Git bash with gfortran on the PATH. HEC-DSS is not built.
+or Git bash with gfortran on the PATH. HEC-DSS is not built. On macOS the build links with Apple's classic linker
+and fails if any of HSPF's COMMON blocks is left short (`tools/check_commons.py`, docs/real-models.md).
 
 ## Tests
 
