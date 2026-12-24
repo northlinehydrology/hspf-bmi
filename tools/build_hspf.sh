@@ -1,0 +1,107 @@
+#!/bin/bash
+# Build stock HSPF 12.5 with gfortran, and the same HSPF with hspf-bmi's driver hooks.
+#
+#   tools/build_hspf.sh [build-dir]        (default: build/ in this checkout)
+#
+# Downloads RESPEC's HSPF source (github.com/respec/FORTRAN, tag 12.5.3.0), checks its SHA-256, and compiles
+# RESPEC's lib3.0 libraries as the Windows build does, choosing the gfortran / Unix variant of each
+# system-dependent file. Nothing in HSPF is changed. Writes:
+#
+#   <build>/stock/hspf    HSPF's batch program (HSPFBAT.FOR with Hspsta.for), as RESPEC's batch build
+#   <build>/step/hspf     the same objects, with HSPF_INI and EXT_UPDATE from fortran/hspf_bmi_hooks.f90
+#   <build>/hspfmsg.wdm   HSPF's message file, from the source
+#   <build>/osvmap.json   where each variable sits in an operation's OSV (tools/osvmap.py)
+#   <build>/BUILD.txt     source, checksum, compiler and flags
+#
+# Needs bash, curl, tar, python3 and gfortran.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+B=$(mkdir -p "${1:-$ROOT/build}" && cd "${1:-$ROOT/build}" && pwd)
+TAG=12.5.3.0
+URL=https://codeload.github.com/respec/FORTRAN/tar.gz/refs/tags/$TAG
+SHA256=6963b1004576b39859a3dfcaf803302fd023cced10b00b3e15732c13309931c0
+FC=${FC:-gfortran}
+# -fno-automatic: HSPF is Fortran 77 written for compilers that keep local variables between calls.
+# No -std=legacy for the main program: under it gfortran's runtime ends an A-edit read into an INTEGER at a
+# comma, and HSPF reads format text from its message file that way (DISPLY tables). The one file that needs
+# legacy argument checking has no formatted I/O, and the runtime's I/O options come from the main program.
+FFLAGS=${FFLAGS:--O2 -fno-automatic -fallow-argument-mismatch -w}
+
+mkdir -p "$B/download"
+TGZ="$B/download/FORTRAN-$TAG.tar.gz"
+if [ ! -f "$TGZ" ]; then
+  echo "downloading $URL"
+  curl -fsSL -o "$TGZ.part" "$URL"
+  mv "$TGZ.part" "$TGZ"
+fi
+GOT=$(shasum -a 256 "$TGZ" 2>/dev/null | cut -d' ' -f1 || sha256sum "$TGZ" | cut -d' ' -f1)
+if [ "$GOT" != "$SHA256" ]; then
+  echo "checksum mismatch for $TGZ: $GOT (expected $SHA256)" >&2
+  exit 1
+fi
+
+rm -rf "$B/src" "$B/obj" "$B/stock" "$B/step"
+mkdir -p "$B/src" "$B/obj" "$B/stock" "$B/step"
+tar -xzf "$TGZ" -C "$B/src"
+SRC="$B/src/FORTRAN-$TAG"
+S="$SRC/lib3.0/SRC"
+D="$SRC/f90apps/Hspf12.5Intel/src"
+
+shopt -s nullglob
+LIBS="HSPF125 HSPNODSS WDM ADWDM UTIL AIDE"
+for d in $LIBS; do
+  mkdir -p "$B/obj/$d"
+  ex=""
+  [ -f "$S/$d/exclude.lis" ] && ex=$(tr 'A-Z' 'a-z' < "$S/$d/exclude.lis" | tr -d '\r')
+  for f in "$S/$d"/*.FOR "$S/$d"/*.for; do
+    b=$(basename "$f"); lb=$(echo "$b" | tr 'A-Z' 'a-z')
+    case "$d/$lb" in
+      # gfortran and Unix variants, and the no-screen routines RESPEC's DLL builds use
+      ADWDM/wdopgf95.for|ADWDM/usysux.for|UTIL/utscindl.for|UTIL/utscxxdl.for|HSPF125/hbinux.for) ;;
+      # the Lahey and console variants they replace; HBINLH writes compiler-specific record markers,
+      # HBINUX writes the .hbn layout HSPF writes on Windows
+      ADWDM/wdoplf90.for|ADWDM/usyslf90.for|UTIL/utsclf90.for|UTIL/utscxx.for|HSPF125/hbinlh.for) continue ;;
+      *) if echo "$ex" | grep -qx "$lb"; then continue; fi ;;
+    esac
+    o="$B/obj/$d/${b%.*}.o"
+    inc="-I$S/$d -I$S/HSPF125 -I$S/ADWDM -I$S/UTIL -I$S/AIDE"
+    if ! $FC $FFLAGS $inc -c "$f" -o "$o" 2> "$o.err"; then
+      # argument-shape mismatches gfortran accepts only under -std=legacy
+      $FC $FFLAGS -std=legacy $inc -c "$f" -o "$o" 2> "$o.err"
+      echo "  -std=legacy: $d/$b"
+    fi
+  done
+  ar rcs "$B/obj/lib$d.a" "$B/obj/$d"/*.o
+done
+
+DRV="$B/obj/drv"
+mkdir -p "$DRV"
+$FC $FFLAGS -I"$D" -c "$D/HSPFBAT.FOR" -o "$DRV/HSPFBAT.o"
+$FC $FFLAGS -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
+$FC $FFLAGS -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
+python3 -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
+$FC $FFLAGS -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
+$FC -O2 -fno-automatic -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
+
+A=""
+for d in $LIBS; do A="$A $B/obj/lib$d.a"; done
+# the libraries call each other in both directions: list them twice
+$FC -o "$B/stock/hspf" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" $A $A 2>&1 | grep -v 'ld: warning' || true
+$FC -o "$B/step/hspf" "$DRV/HSPFBAT.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "$DRV/changedirqq.o" $A $A \
+  2>&1 | grep -v 'ld: warning' || true
+test -x "$B/stock/hspf" && test -x "$B/step/hspf"
+
+cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
+python3 -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json"
+
+{
+  echo "source: $URL"
+  echo "sha256: $SHA256"
+  echo "hspf: $(grep -h 'Version' "$D/versn.inc" | sed "s/.*-- //;s/'//")"
+  echo "compiler: $($FC --version | head -1)"
+  echo "fflags: $FFLAGS"
+  echo "platform: $(uname -sm)"
+} > "$B/BUILD.txt"
+cat "$B/BUILD.txt"
+echo "built $B/stock/hspf and $B/step/hspf"
