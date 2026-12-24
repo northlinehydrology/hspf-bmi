@@ -3,6 +3,9 @@ from the source checkout, HSPF built by the installed package's own `hspf-bmi bu
 against that.
 
     uv run python tools/check_wheel.py [--out dist]
+    uv run python tools/check_wheel.py --wheel dist/hspf_bmi-0.1.0-py3-none-any.whl
+
+With --wheel it checks that wheel (the release's own, in the publish workflow) instead of building one.
 
 The tests (with tools/bmi_conformance.py, which one of them runs, and docs/standard-names.md, which they check) are
 copied to a folder outside the checkout and run there with the new environment's Python, so `import hspf_bmi` can
@@ -34,16 +37,22 @@ def bmi_tester_requirement() -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=ROOT / "dist")
+    ap.add_argument("--wheel", type=Path, help="check this wheel rather than building one")
     a = ap.parse_args(argv)
     uv = shutil.which("uv")
     if uv is None:
         raise SystemExit("uv not found")
 
-    a.out.mkdir(parents=True, exist_ok=True)
-    before = set(a.out.glob("*.whl"))
-    subprocess.run([uv, "build", "--wheel", "-o", str(a.out), str(ROOT)], check=True)
-    wheel, = set(a.out.glob("*.whl")) - before
-    print(f"built {wheel.name}")
+    if a.wheel:
+        wheel = a.wheel.resolve()
+        if not wheel.is_file():
+            raise SystemExit(f"no wheel at {wheel}")
+    else:
+        a.out.mkdir(parents=True, exist_ok=True)
+        before = set(a.out.glob("*.whl"))
+        subprocess.run([uv, "build", "--wheel", "-o", str(a.out), str(ROOT)], check=True)
+        wheel, = set(a.out.glob("*.whl")) - before
+        print(f"built {wheel.name}")
 
     with tempfile.TemporaryDirectory(prefix="hspf-bmi-wheel-", ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
