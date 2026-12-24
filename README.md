@@ -95,9 +95,9 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
 ## What the tests found
 
 A run paused every day gives HSPF's unbroken run ([docs/feasibility.md](docs/feasibility.md)).
-`tests/test_standard_models.py` runs RESPEC's own regression models (TEST04 to TEST11 and TEST15, each also started
-a day later, and TEST10 writing to its WDM file: 19 models) four ways: stock HSPF, the stepping build with no
-pauses, and HspfBmi at daily and hourly steps. Every file stock HSPF writes is compared:
+`tests/test_standard_models.py` runs RESPEC's own regression models (TEST04 to TEST11, TEST13, TEST15 and TEST16,
+each also started a day later, and TEST10 writing to its WDM file: 23 models) four ways: stock HSPF, the stepping
+build with no pauses, and HspfBmi at daily and hourly steps. Every file stock HSPF writes is compared:
 
 - time series files (DISPLY tables, PLTGEN plots) byte for byte;
 - printed reports and warnings page by page, and HBN binary output record by record, each byte for byte: HSPF writes
@@ -114,6 +114,9 @@ a run clear of them:
   datasets should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
 - the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than a day differ
   for it (TEST15 hourly). Daily windows, the default, do not.
+
+WDM files can also differ in storage alone: WDM stores a value within 1e-8 of the one before it in the same write as
+a repeat, and a stepped run writes in shorter pieces, so it keeps a few such values as computed (TEST16).
 
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
@@ -153,7 +156,7 @@ uv run pytest
 
 The tests run RESPEC's standard test models from the downloaded source and skip without the build
 (`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about
-half a minute on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same
+two minutes on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same
 models at any window and writes a table of results.
 
 ## Prior work
