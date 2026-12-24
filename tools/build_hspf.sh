@@ -5,7 +5,8 @@
 #
 # Downloads RESPEC's HSPF source (github.com/respec/FORTRAN, tag 12.5.3.0), checks its SHA-256, and compiles
 # RESPEC's lib3.0 libraries as the Windows build does, choosing the gfortran / Unix variant of each
-# system-dependent file. Nothing in HSPF is changed. Writes:
+# system-dependent file. Nothing in HSPF is changed. Both programs link fortran/crintp.f, which defines COMMON
+# /CRINTP/ at the largest size RESPEC's include files declare it, so every linker gives it that size. Writes:
 #
 #   <build>/stock/hspf    HSPF's batch program (HSPFBAT.FOR with Hspsta.for), as RESPEC's batch build
 #   <build>/step/hspf     the same library objects, with HSPF_INI and EXT_UPDATE from fortran/hspf_bmi_hooks.f90
@@ -13,6 +14,10 @@
 #   <build>/hspfmsg.wdm   HSPF's message file, from the source
 #   <build>/osvmap.json   where each variable sits in an operation's OSV (tools/osvmap.py)
 #   <build>/BUILD.txt     source, checksum, compiler and flags
+#
+# With HSPFBMI_DSS=1, both programs read and write HEC-DSS files: they link RESPEC's HSPDSS library and the HEC-DSS
+# library in RESPEC's source (lib3.0/SRC/hec) in place of HSPNODSS, and the build also writes <build>/dssdump, which
+# prints a DSS file's time series (docs/hecdss.md).
 #
 # Needs bash, curl, tar, Python 3 ($HSPFBMI_PYTHON, else python3 or python) and gfortran. On Windows, an MSYS2 or
 # Git bash with gfortran on the PATH; the programs are hspf.exe.
@@ -32,6 +37,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=.exe ;; *) EXE= ;; esac
 # legacy argument checking has no formatted I/O, and the runtime's I/O options come from the main program.
 FFLAGS=${FFLAGS:--O2 -fno-automatic -fallow-argument-mismatch -w}
 read -r -a FF <<< "$FFLAGS"   # the flags as words; every path below is quoted, so the build folder may have spaces
+DSS=${HSPFBMI_DSS:-0}
 
 mkdir -p "$B/download"
 TGZ="$B/download/FORTRAN-$TAG.tar.gz"
@@ -54,10 +60,28 @@ SRC="$B/src/FORTRAN-$TAG"
 S="$SRC/lib3.0/SRC"
 D="$SRC/f90apps/Hspf12.5Intel/src"
 # RESPEC's source includes files by names that differ in case from the files (Windows ignores case; Linux doesn't)
-"$PY" -I "$ROOT/tools/include_case.py" "$S/HSPF125" "$S/HSPNODSS" "$S/WDM" "$S/ADWDM" "$S/UTIL" "$S/AIDE" "$D"
+"$PY" -I "$ROOT/tools/include_case.py" "$S/HSPF125" "$S/HSPNODSS" "$S/HSPDSS" "$S/hec" "$S/WDM" "$S/ADWDM" "$S/UTIL" \
+  "$S/AIDE" "$D"
+
+# HEC-DSS's library (lib3.0/SRC/hec) is HEC's 1988 DSS version 6 Fortran library as RESPEC ships it, with variants of
+# its system-dependent files for several machines. The build takes the Unix variant (..DG.FOR) of each in place of
+# the PC and Intel ones RESPEC's Windows build uses: 32-bit words, '/' in paths and file names kept as given. It
+# leaves out four files gfortran rejects and nothing in HSPF or the library calls.
+HEC_FILES=$(ls "$S/hec" | tr 'A-Z' 'a-z')
+hec_skip() {
+  case "$1" in
+    bkdatwdg.for) return 0 ;;  # PUTHOLDG.FOR holds BKDATW too
+    chrio1dg.for|pufbfw.for|subdat.for|zfver_dg.for) return 0 ;;
+    *dg.for) return 1 ;;
+  esac
+  local base
+  base=$(echo "$1" | sed -E 's/(in90|pc|90)\.for$//')
+  [ "$base" != "$1" ] && echo "$HEC_FILES" | grep -qx "${base}dg.for"
+}
 
 shopt -s nullglob
 LIBS="HSPF125 HSPNODSS WDM ADWDM UTIL AIDE"
+[ "$DSS" = 1 ] && LIBS="HSPF125 HSPDSS WDM ADWDM UTIL AIDE hec"
 for d in $LIBS; do
   mkdir -p "$B/obj/$d"
   ex=""
@@ -70,10 +94,13 @@ for d in $LIBS; do
       # the Lahey and console variants they replace; HBINLH writes compiler-specific record markers,
       # HBINUX writes the .hbn layout HSPF writes on Windows
       ADWDM/wdoplf90.for|ADWDM/usyslf90.for|UTIL/utsclf90.for|UTIL/utscxx.for|HSPF125/hbinlh.for) continue ;;
+      hec/*) if hec_skip "$lb"; then continue; fi ;;
       *) if echo "$ex" | grep -qx "$lb"; then continue; fi ;;
     esac
     o="$B/obj/$d/${b%.*}.o"
     inc=(-I"$S/$d" -I"$S/HSPF125" -I"$S/ADWDM" -I"$S/UTIL" -I"$S/AIDE" -J "$B/obj/$d")
+    # these call the library's CTIME, which gfortran's own CTIME (a GNU extension) would stand in for
+    case "$d/$lb" in hec/when.for|hec/namlst.for) inc+=(-std=f95) ;; esac
     if ! "$FC" "${FF[@]}" "${inc[@]}" -c "$f" -o "$o" 2> "$o.err"; then
       # argument-shape mismatches gfortran accepts only under -std=legacy
       if ! "$FC" "${FF[@]}" -std=legacy "${inc[@]}" -c "$f" -o "$o" 2> "$o.err"; then
@@ -92,6 +119,9 @@ mkdir -p "$DRV"
 "$FC" "${FF[@]}" -I"$D" -c "$D/HSPFBAT.FOR" -o "$DRV/HSPFBAT.o"
 "$FC" "${FF[@]}" -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
 "$FC" "${FF[@]}" -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
+# COMMON /CRINTP/ defined at its largest size: Apple's linker would otherwise size it from one of RESPEC's smaller
+# declarations, and HSPF's time series linkage interpreter would write past its end (fortran/crintp.f)
+"$FC" "${FF[@]}" -I"$S/HSPF125" -c "$ROOT/fortran/crintp.f" -o "$DRV/crintp.o"
 "$PY" -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
 "$FC" "${FF[@]}" -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
 # where each operation type keeps its date, for the hooks; the OSV map from the same include files
@@ -101,10 +131,21 @@ mkdir -p "$DRV"
 
 A=()
 for d in $LIBS; do A+=("$B/obj/lib$d.a"); done
+rm -f "$B/dssdump$EXE"
+if [ "$DSS" = 1 ]; then
+  # Lahey's TIME and DATE, which the HEC-DSS library calls to stamp its writes
+  "$FC" "${FF[@]}" -c "$ROOT/fortran/lahey_time.f90" -o "$DRV/lahey_time.o"
+  ar rcs "$B/obj/liblahey.a" "$DRV/lahey_time.o"
+  A+=("$B/obj/liblahey.a")
+  "$FC" "${FF[@]}" -c "$ROOT/fortran/dssdump.f90" -o "$DRV/dssdump.o"
+  "$FC" -o "$B/dssdump$EXE" "$DRV/dssdump.o" "$B/obj/libhec.a" "$B/obj/liblahey.a" 2>&1 | grep -v 'ld: warning' || true
+  test -x "$B/dssdump$EXE"
+fi
 # the libraries call each other in both directions: list them twice
-"$FC" -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
-"$FC" -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "${A[@]}" "${A[@]}" \
+"$FC" -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" "$DRV/crintp.o" "${A[@]}" "${A[@]}" \
   2>&1 | grep -v 'ld: warning' || true
+"$FC" -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "$DRV/crintp.o" \
+  "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
 test -x "$B/stock/hspf$EXE" && test -x "$B/step/hspf$EXE"
 # HSPF declares some COMMON blocks at several lengths, and the linker must give each its largest (on macOS, Apple's
 # newer linker doesn't); a block left short is overrun without any error, so check
@@ -125,6 +166,7 @@ cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
   echo "hspf: $(grep -h 'Version' "$D/versn.inc" | sed "s/.*-- //;s/'//")"
   echo "compiler: $("$FC" --version | head -1)"
   echo "fflags: $FFLAGS"
+  if [ "$DSS" = 1 ]; then echo "hec-dss: yes (HSPDSS and lib3.0/SRC/hec)"; else echo "hec-dss: no (HSPNODSS)"; fi
   echo "platform: $(uname -sm)"
 } > "$B/BUILD.txt"
 cat "$B/BUILD.txt"
