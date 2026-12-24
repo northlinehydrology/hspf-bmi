@@ -49,8 +49,10 @@ packages = ["src/hspf_bmi"]
 "tools/include_case.py" = "hspf_bmi/_assets/tools/include_case.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "fortran", "tools", "tests", "docs", "README.md", "COMPATIBILITY.md", "CHANGELOG.md",
-           "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CITATION.cff", "LICENSE"]
+# anchored at the project root, so "src" can't also match build/src (RESPEC's source, after a build)
+include = ["/src", "/fortran", "/tools", "/tests", "/docs", "/README.md", "/COMPATIBILITY.md", "/CHANGELOG.md",
+           "/CONTRIBUTING.md", "/CODE_OF_CONDUCT.md", "/CITATION.cff", "/LICENSE"]
+exclude = ["/build", "/work", "/runs", "/dist"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
