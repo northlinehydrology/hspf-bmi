@@ -126,6 +126,21 @@ def test_values_are_hspfs_own(native10, config):
         m.finalize()
 
 
+def test_fluxes_are_nan_before_the_first_step(config):
+    """At time 0 HSPF has computed no step: fluxes are NaN, stores are HSPF's initial values."""
+    m = HspfBmi()
+    m.initialize(str(config()))
+    try:
+        assert np.isnan(m.get_value("channel_exit_water_x-section__volume_flow_rate", np.empty(5))).all()
+        assert np.isnan(m.get_value("land~pervious_surface_water__runoff_volume_flux", np.empty(1))).all()
+        assert np.isfinite(m.get_value("channel_water__volume", np.empty(5))).all()
+        assert np.isfinite(m.get_value("soil_layer~lower_water__depth", np.empty(1))).all()
+        m.update()
+        assert np.isfinite(m.get_value("channel_exit_water_x-section__volume_flow_rate", np.empty(5))).all()
+    finally:
+        m.finalize()
+
+
 def test_update_until_refuses_a_time_inside_a_step_before_running(config):
     m = HspfBmi()
     m.initialize(str(config()))

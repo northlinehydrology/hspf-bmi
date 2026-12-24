@@ -15,7 +15,8 @@ IWATER or HYDR) is off in its ACTIVITY table. Every input is also an output.
 - **closest registry name:** for a new name, the nearest registry name in meaning. It may differ in object, quantity
   or units (a registry `volume_flux` is a rate per area). Blank where nothing is close.
 - **model variable:** the HSPF variable in the operation's OSV, by its name in HSPF's include files and its
-  section. A flux is HSPF's total over its last time step before the pause, divided by that step.
+  section. A flux is HSPF's total over its last time step before the pause, divided by that step, except a reach's
+  outflow, which is HSPF's `RO`: the rate at the end of that step.
 - **How names are formed** (shared with the other Northline wrappers' names, so one quantity has one name in each):
   which layer or zone is an adjective on the object (`soil_layer~upper`, `groundwater_layer~active`), and so is
   direction (`water~outgoing`). PERLND and IMPLND both have surface storage, runoff, moisture supply and potential
@@ -50,7 +51,7 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `land~impervious_surface_water__evaporation_volume_flux` | out | m s-1 | new | `land_surface_water__evaporation_volume_flux` | IMPLND IWATER `IMPEV` | evaporation from retention and surface storage |
 | `channel_water__volume` | in, out | m3 | registry | | RCHRES HYDR `VOL` | volume of water in the reach |
 | `channel_water__depth` | out | m | new | `channel_water_x-section__max_of_depth` | RCHRES HYDR `DEP` | depth of water, from the reach's FTABLE |
-| `channel_exit_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `RO` | total outflow, all exits |
+| `channel_exit_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `RO` | total outflow rate, all exits, at the end of the step |
 | `channel_entrance_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `IVOL` | inflow |
 | `channel_water__precipitation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `PRSUPY` | precipitation on the reach's surface |
 | `channel_water__evaporation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `VOLEV` | evaporation from the reach's surface |

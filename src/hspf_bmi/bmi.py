@@ -43,7 +43,7 @@ class Spec:
     name: str
     optype: str
     word: str  # the variable's name in HSPF's include file (tools/osvmap.py)
-    kind: str  # "depth", "depth_rate", "volume", "volume_rate", "length", "flow"
+    kind: str  # states: "depth", "volume", "length"; fluxes: "depth_rate", "volume_rate", "flow"
     settable: bool = False
     layers: int = 1  # words summed (PERLND's canopy has five layers)
 
@@ -85,6 +85,7 @@ SPECS = [
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
          "flow": "m3 s-1"}
 GRIDS = ["PERLND", "IMPLND", "RCHRES"]
+FLUXES = {"depth_rate", "volume_rate", "flow"}  # NaN at time 0, before HSPF has computed a step
 
 
 def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
@@ -194,8 +195,9 @@ class HspfBmi(Bmi):
     Time is seconds since the UCI's START. Each ``update()`` lets HSPF run ``time_step`` seconds (HSPF's inspan is
     capped there) and stops it at the window's end. Grid 0 is the ingroup's PERLND segments, grid 1 its IMPLND
     segments, grid 2 its RCHRES reaches, each in the order HSPF runs them; ``object_ids(grid)`` gives their numbers.
-    States are values at the pause; fluxes are means over HSPF's last time step before it. HSPF's internal units
-    become SI (RCHRES by its UUNITS).
+    States are values at the pause; fluxes are means over HSPF's last time step before it, except a reach's outflow,
+    HSPF's RO, the rate at that step's end. Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
+    UUNITS).
     """
 
     def __init__(self):
@@ -309,14 +311,16 @@ class HspfBmi(Bmi):
             self._stale = False
 
     def _read(self) -> None:
-        """Every variable's value from HSPF's OSV at this pause."""
+        """Every variable's value from HSPF's OSV at this pause. Fluxes are NaN at time 0, before HSPF has computed
+        a step."""
         state = self._engine.dump()
+        at_start = self._engine.pause.time == self._start
         for var in self._vars.values():
             info = self._osv[var.spec.optype][var.spec.word]
             w = info["word"] - 1
             for i, op in enumerate(var.ops):
                 words = state[op]
-                if not var.active[i]:
+                if not var.active[i] or (at_start and var.spec.kind in FLUXES):
                     var.value[i] = np.nan
                 elif info["type"] == "DOUBLE PRECISION":
                     var.value[i] = words[w : w + 2].view("<f8")[0] * var.factor[i]
