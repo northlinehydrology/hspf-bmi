@@ -477,14 +477,19 @@ def _f4_bits(x: float) -> int:
     return int(np.array([x], "<f4").view("<i4")[0])
 
 
+def _made_by_hspf_bmi(folder: Path) -> bool:
+    """A run folder (it holds the marker) or a state save_state wrote (state.json and written.bin)."""
+    return (folder / MARKER).exists() or ((folder / "state.json").is_file() and (folder / "written.bin").is_file())
+
+
 def _model_files(model: Path, run_dir: Path, msg: Path) -> dict[str, Path]:
     """The files initialize copies into the run folder, by their path there: the model's folder without the run
-    folder or any other folder hspf-bmi made (as _make_run_dir copies it), and HSPF's message file if the folder has
-    none."""
+    folder or any other folder hspf-bmi made, run folder or saved state (as _make_run_dir copies it), and HSPF's
+    message file if the folder has none."""
     files = {}
     for folder, dirs, names in os.walk(model, followlinks=True):
         here = Path(folder)
-        dirs[:] = sorted(d for d in dirs if (here / d).resolve() != run_dir and not (here / d / MARKER).exists())
+        dirs[:] = sorted(d for d in dirs if (here / d).resolve() != run_dir and not _made_by_hspf_bmi(here / d))
         for name in sorted(names):
             files[(here / name).relative_to(model).as_posix()] = here / name
     if not (model / "hspfmsg.wdm").exists():
@@ -652,7 +657,8 @@ class HspfBmi(Bmi):
         """A fresh copy of the model's folder for HSPF to run in. A folder hspf-bmi made before is emptied and used
         again unless a live instance in this process runs there, when a sibling (run-2, run-3, ...) is used instead;
         any other existing folder is refused. The copy leaves out the run folder itself and any other folder
-        hspf-bmi made, so a run folder inside the model's folder is not copied into itself."""
+        hspf-bmi made, run folder or saved state, so a run folder inside the model's folder is not copied into itself
+        and a state saved there is not copied with the model."""
         base, n = run_dir, 1
         while run_dir in _IN_USE:
             n += 1
@@ -668,7 +674,7 @@ class HspfBmi(Bmi):
         (run_dir / MARKER).write_text(f"copied from {model}\n")
 
         def leave_out(folder: str, names: list[str]) -> list[str]:
-            return [n for n in names if (Path(folder) / n).resolve() == run_dir or (Path(folder) / n / MARKER).exists()]
+            return [n for n in names if (Path(folder) / n).resolve() == run_dir or _made_by_hspf_bmi(Path(folder) / n)]
 
         shutil.copytree(model, run_dir, ignore=leave_out, dirs_exist_ok=True)
         return run_dir

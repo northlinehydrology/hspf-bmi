@@ -347,6 +347,23 @@ def test_saves_refused(bound10, saved, tmp_path):
         b.load_state(saved)
 
 
+def test_a_state_saved_in_the_models_folder(bound10, tmp_path):
+    """A state saved inside the model's folder is not one of the model's files, as a run folder is not: the run can
+    be saved again, a run started after can load it, and its run folder holds no copy of it."""
+    a = bound(bound10, tmp_path / "a")
+    warm_up(a)
+    a.save_state(bound10 / "states" / "day-150")
+    a.update_until(200 * DAY)
+    a.save_state(bound10 / "states" / "day-200")
+    finish(a)
+    b = bound(bound10, tmp_path / "b")
+    assert not (tmp_path / "b" / "states" / "day-150").exists()
+    b.load_state(bound10 / "states" / "day-150")
+    assert b.get_current_time() == 150 * DAY
+    finish(b)
+    assert same_files(tmp_path / "a", tmp_path / "b", bound10 / "BOUND10.UCI") == {}
+
+
 def test_hspf_checks_a_replay(bound10, tmp_path):
     """HSPF refuses a replay with a word outside its memory, and the run stays where it was."""
     m = bound(bound10, tmp_path / "m")

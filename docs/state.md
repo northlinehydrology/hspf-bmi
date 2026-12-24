@@ -132,7 +132,8 @@ coupling that sets 100 values each day for 10 years writes at most 365,000 words
   differ is refused too.
 - A save or a load once any file in the model's folder has changed since `initialize`: the run could no longer be
   repeated from them. A file added to the folder counts. Basin Ledger keeps its configuration files outside the
-  model's folder.
+  model's folder. Folders hspf-bmi made are not the model's files: a run folder, and a state saved inside the
+  model's folder, which is not copied into run folders either.
 - A save to a folder that exists, and a save or a load before `initialize` or after `finalize`.
 - A `written.bin` that is not the one saved with its `state.json`.
 
