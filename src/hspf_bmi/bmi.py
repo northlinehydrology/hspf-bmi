@@ -13,6 +13,7 @@ connections or time series, and changes no tables.
 
 from __future__ import annotations
 
+import calendar
 import os
 import re
 import shutil
@@ -312,28 +313,35 @@ def _uci_date(fields: list[int], end: bool) -> datetime:
     (HDATUT.FOR): STDATE takes month and day 0 as 1; ENDATE takes month 0 as 12, day 0 as the month's last and 00:00
     as 24:00, the end of the day."""
     yr, mo, dy, hr, mi = fields
+    which = "END" if end else "START"
+    if not yr:
+        raise ValueError(f"the UCI's {which} has no year (GLOBAL's second line, columns {36 if end else 11}-"
+                         f"{43 if end else 18})")
     if end:
         mo = mo or 12
         if hr == 0 and mi == 0:
             hr = 24
-        if 1 <= mo <= 12 and not dy:
-            dy = (datetime(yr + mo // 12, mo % 12 + 1, 1) - timedelta(days=1)).day
     else:
         mo, dy = mo or 1, dy or 1
     if not (0 <= hr <= (24 if end else 23) and 0 <= mi <= 59 and (hr < 24 or mi == 0)):
-        raise ValueError(f"can't read the UCI's {'END' if end else 'START'} time {hr:02d}:{mi:02d}")
+        raise ValueError(f"can't read the UCI's {which} time {hr:02d}:{mi:02d}")
     try:
+        if end and not dy and 1 <= mo <= 12:
+            dy = calendar.monthrange(yr, mo)[1]
         return datetime(yr, mo, dy) + timedelta(hours=hr, minutes=mi)
-    except ValueError:
-        raise ValueError(f"the UCI's {'END' if end else 'START'} {yr}/{mo}/{dy} is not a date") from None
+    except (ValueError, OverflowError):
+        raise ValueError(f"the UCI's {which} {yr}/{mo}/{dy} {hr:02d}:{mi:02d} is not a date") from None
 
 
 def read_uci(path: Path) -> dict:
     """START, END and the ingroups of a UCI file."""
     lines = _uci_lines(path)
-    line = next((ln for ln in _block(lines, "GLOBAL") if ln.split()[:1] == ["START"]), None)
-    if line is None:
-        raise ValueError(f"{path.name}: no START line in GLOBAL")
+    # GLOBLK takes GLOBAL's first line as the run's information and the next as its dates, whatever they say;
+    # HSPF's UCI reader skips blank and comment lines (GETUCI)
+    glob = [ln for ln in _block(lines, "GLOBAL") if ln.strip()]
+    if len(glob) < 2:
+        raise ValueError(f"{path.name}: GLOBAL has no line for START and END after the run's information")
+    line = glob[1]
     start = _uci_date(_columns(line, START_COLUMNS, "START"), False)
     end = _uci_date(_columns(line, END_COLUMNS, "END"), True)
     seq = _block(lines, "OPN SEQUENCE")
