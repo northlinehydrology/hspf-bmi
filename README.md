@@ -1,6 +1,7 @@
 # hspf-bmi
 
 [![test](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml)
+[![nightly](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/nightly.yml/badge.svg)](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/nightly.yml)
 [![PyPI](https://img.shields.io/pypi/v/hspf-bmi)](https://pypi.org/project/hspf-bmi/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25604520.svg)](https://doi.org/10.5281/zenodo.25604520)
 
@@ -23,7 +24,8 @@ it has:
 - `hspf-bmi build`, which downloads RESPEC's source, checks it and builds stock HSPF and the stepping build
   (`tools/build_hspf.sh` in a source checkout);
 - tests that run RESPEC's standard models stock and through the wrapper and compare every file they write, and CI
-  that runs them on Linux, macOS and Windows.
+  that runs them on Linux, macOS and Windows. Each night CI runs them again, on the locked dependencies and on the
+  newest release of each, and runs the first year of USGS's Salinas Valley model from its data release.
 
 ## Why
 
