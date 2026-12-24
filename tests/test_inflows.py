@@ -117,6 +117,16 @@ def test_negative_inflow_is_refused(pair):
     np.testing.assert_array_equal(values(bound, Q), [0.0, np.nan])
 
 
+def test_two_entries_from_one_dataset_into_one_reach_are_refused(config, tmp_path):
+    # HSPF keeps the names of only the last such entry, and the others write the same row: with a zero-factor entry
+    # first, the one found would be the real inflow, and setting it would replace it
+    real = "WDM     39 PREC     ENGLZERO     500.0SAME RCHRES   1     INFLOW IVOL\n"
+    zero = "WDM     39 PREC     ENGLZERO       0.0SAME RCHRES   1     INFLOW IVOL\n"
+    for name, entries in (("ZEROLAST", real + zero), ("ZEROFIRST", zero + real)):
+        with pytest.raises(ValueError, match="RCHRES 1 reads WDM1 dataset 39 into INFLOW IVOL in more than one"):
+            start(config, tmp_path, name, entries)
+
+
 def test_inflows_hspf_cannot_hold_are_refused(pair):
     # an infinite inflow, or one past HSPF's REAL range per interval, empties every reach below it without an error
     bound, _ = pair

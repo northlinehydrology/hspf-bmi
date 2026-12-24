@@ -396,14 +396,29 @@ def find_boundaries(engine: Engine) -> list[Boundary]:
     for index, op in enumerate(engine.operations, start=1):  # an instruction names its target by this index
         if op.optype != "RCHRES" or op.tsgkst <= 0:
             continue
+        unnamed, mine = [], []  # instructions HSPF left without names; this reach's entries
         for key in range(op.tsgkst, op.tsgknd + 1):
             w = engine.instruction(key)
             volcod = int(w[TS_VOLCOD - 1])
-            if (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
+            if not _text(w, TS_SVOL):
+                unnamed.append(w)
+            elif (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
                     and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) == "INFLOW"
                     and _text(w, TS_TMEMN) == "IVOL" and (volcod == 3 or volcod < 0)):
-                found.append(Boundary(op, key, _text(w, TS_SVOL), int(w[TS_SNUM - 1]), _text(w, TS_SMEMN),
-                                      (int(w[TS_LTRNFG - 1]), int(w[TS_A - 1]), int(w[TS_B - 1]))))
+                mine.append((Boundary(op, key, _text(w, TS_SVOL), int(w[TS_SNUM - 1]), _text(w, TS_SMEMN),
+                                      (int(w[TS_LTRNFG - 1]), int(w[TS_A - 1]), int(w[TS_B - 1]))),
+                             w))
+        # HSPF keeps the names of only the last of several entries from one dataset into one target (HRINTS.FOR,
+        # FINSTR). The others are the same instruction up to their factor (LTRNFG, A and B) and write the same
+        # row, so the entry to be set can't be told from them
+        same = np.ones(TS_A - 1, bool)
+        same[TS_LTRNFG - 1] = False
+        for b, w in mine:
+            if any((u[: TS_A - 1] == w[: TS_A - 1])[same].all() for u in unnamed):
+                raise ValueError(f"RCHRES {op.optno} reads {b.volume} dataset {b.dataset} into INFLOW IVOL in more "
+                                 "than one EXT SOURCES entry. HSPF keeps the names of only the last, so the entry to "
+                                 "be set can't be told from the others: give it a dataset of its own")
+        found += [b for b, _ in mine]
     return found
 
 
