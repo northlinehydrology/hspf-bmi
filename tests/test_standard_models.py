@@ -27,7 +27,7 @@ so the test fails on any change, better or worse. The differences listed come fr
   started a day later, match.
 - TEST07 and TEST08: which repeated warnings HSPF prints depends on the inspan; the results don't.
 - TEST15 hourly: the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than
-  a day differ. Daily windows match.
+  a day would differ; HspfBmi refuses them for this model. Daily windows match.
 
 LATE<nn> is TEST<nn> with START moved to 1976/01/02. WOUT10 is TEST10 writing four of its series to the WDM file
 (tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 need HEC-DSS, which the
@@ -89,10 +89,8 @@ EXPECTED: dict[str, dict[str, dict[str, str]]] = {
     "TEST11": {"daily": {"test11.d67": D, "test11.eng": D, "test11.met": D, "test11.p96": D},
                "hourly": {"test11.eng": D, "test11.met": D, "test11.p96": D}},
     "LATE11": _same({"test11.eng": R, "test11.met": R}),
-    "TEST15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R},
-               "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
-    "LATE15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R},
-               "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
+    "TEST15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R}, "hourly": "refused: VLE"},
+    "LATE15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R}, "hourly": "refused: VLE"},
 }
 
 
@@ -163,10 +161,11 @@ def test_standard_model(native, tmp_path, name, run):
     if run == "step0":
         shutil.copytree(start, folder)
         run_step0(folder, uci)
-    elif expected == "refused":
-        # a time step shorter than the ingroup's INDELT can't be stepped
-        assert read_uci(start / uci)["indelt"][0] * 60 > 3600
-        with pytest.raises(ValueError, match="INDELT"):
+    elif isinstance(expected, str) and expected.startswith("refused"):
+        why = expected.partition(": ")[2] or "INDELT"
+        if why == "INDELT":  # a time step shorter than the ingroup's INDELT can't be stepped
+            assert read_uci(start / uci)["indelt"][0] * 60 > 3600
+        with pytest.raises(ValueError, match=why):
             run_bmi(start, uci, folder, 3600)
         return
     else:
@@ -175,6 +174,29 @@ def test_standard_model(native, tmp_path, name, run):
     # a WDM file's bytes match only when both runs stamp it in the same minute
     result = {f: S if c == "identical" and f.lower().endswith(".wdm") else c for f, c in result.items()}
     assert {f: c for f, c in result.items() if c != "identical"} == expected
+
+
+def test_ihm_on_the_last_perlnd_alone_steps_hourly(standard_states, tmp_path):
+    """TEST15 with VLE 1 for PERLND 2 and 5, so PERLND 6, the last PERLND to run, is the only one on the IHM
+    lower-zone ET option: its daily ratio is the last one set, so hourly windows are not refused, and they give stock
+    HSPF's results."""
+    start, uci = model_folder(standard_states, "TEST15", tmp_path / "start")
+    lines = (start / uci).read_text().splitlines(keepends=True)
+    head = next(i for i, ln in enumerate(lines) if ln.strip() == "PWAT-PARM1")
+    for i in range(head, head + 10):
+        if lines[i][:5].strip() in ("2", "5"):
+            assert lines[i][50:55].strip() in ("2", "3")  # VLE's column
+            lines[i] = lines[i][:50] + "    1" + lines[i][55:]
+    (start / uci).write_text("".join(lines))
+    out = tmp_path / "native"
+    shutil.copytree(start, out)
+    run_stock(out, uci)
+    before = {p.name: p.read_bytes() for p in start.iterdir()}
+    written = [p.name for p in out.iterdir() if p.name != "error.fil" and before.get(p.name) != p.read_bytes()]
+    run_bmi(start, uci, tmp_path / "run", 3600)
+    result = {f: compare_file(out / f, tmp_path / "run" / f) for f in written}
+    assert "test15.out" in result
+    assert {f: c for f, c in result.items() if c not in ("identical", R)} == {}
 
 
 def test_metric_values_are_hspfs_own(native, tmp_path):

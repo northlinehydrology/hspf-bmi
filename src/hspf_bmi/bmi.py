@@ -218,6 +218,22 @@ def find_boundaries(engine: Engine) -> list[Boundary]:
     return found
 
 
+def ihm_split_by_windows(engine: Engine, osv: dict, state: dict, step_s: float, start: datetime) -> list[int]:
+    """PERLNDs whose IHM lower-zone ET (PWAT-PARM1 VLE 2 or 3) these windows would change: [] if none.
+
+    ETLZON keeps the day's lower-zone ratio (LZRAT) in a saved local, outside the OSV; every PERLND sets it at its
+    first interval of the day and those with VLE 2 or 3 use it in the day's later intervals. In an inspan that holds
+    the whole day each PERLND runs the day in turn and sees its own; a window that ends inside a day lets a later
+    PERLND's ratio through to an earlier one's later intervals (docs/upstream-issue-etlzon-lzrat.md). The last
+    PERLND to run is never affected."""
+    if step_s % 86400 == 0 and start.hour == 0 and start.minute == 0:
+        return []  # every window ends at midnight
+    words = osv["PERLND"]
+    pwat, vle = words["PWATFG"]["word"], words["VLEFG"]["word"]
+    perlnds = [op for op in engine.operations if op.optype == "PERLND" and state[op][pwat - 1] == 1]
+    return [op.optno for op in perlnds[:-1] if state[op][vle - 1] >= 2]
+
+
 def _f4_bits(x: float) -> int:
     return int(np.array([x], "<f4").view("<i4")[0])
 
@@ -305,6 +321,13 @@ class HspfBmi(Bmi):
                 raise HspfError(f"HSPF reports a {engine.delt}-minute step; the UCI says {indelt}")
             if engine.pause.time != self._start:
                 raise HspfError(f"HSPF's first pause is at {engine.pause.time}, not START {self._start}")
+            split = ihm_split_by_windows(engine, self._osv, engine.dump(), self._step, self._start)
+            if split:
+                raise ValueError(f"PERLND {', '.join(map(str, split))} use HSPF's IHM lower-zone ET (VLE 2 or 3), "
+                                 "whose daily ratio HSPF keeps outside each segment's state: windows that end inside "
+                                 "a day would let another PERLND's ratio reach them "
+                                 "(docs/upstream-issue-etlzon-lzrat.md). Use a time_step of whole days, with START "
+                                 "at midnight")
         except BaseException:
             engine.kill()
             raise
