@@ -3,7 +3,7 @@ name: publish
 #
 # - build: on Linux, the tag must match the package version, pyproject.toml, CITATION.cff and a CHANGELOG.md heading;
 #   HSPF is built from RESPEC's source, stock and with the hooks, and the tests run against both; the source and a
-#   pure wheel are built and checked with twine.
+#   pure wheel are built and checked with twine, and the source distribution must hold only files git tracks.
 # - check: on Linux, macOS and Windows, the wheel the build job made (the one that goes to PyPI) is installed alone
 #   into a new environment, its own `hspf-bmi build` builds HSPF, and the whole test suite runs against that
 #   (tools/check_wheel.py --wheel).
@@ -46,6 +46,7 @@ jobs:
       - run: |
           uv build
           uvx twine check dist/*
+          uv run python tools/check_sdist.py dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: dist
