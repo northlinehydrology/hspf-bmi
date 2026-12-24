@@ -125,12 +125,40 @@ SPECS = [
          section="HTRCH"),
     Spec("channel_bottom_water_heat~net~conduction__energy_flux", "RCHRES", "QBED", "energy_flux",
          section="HTRCH"),
+    # PERLND, section SEDMNT
+    Spec("land~pervious_surface_sediment~detached__mass-per-area_density", "PERLND", "DETS", "areal_mass", True,
+         section="SEDMNT"),
+    Spec("land~pervious_surface_soil__detachment_mass_flux", "PERLND", "DET", "areal_mass_rate", section="SEDMNT"),
+    Spec("land~pervious_surface_sediment~detached__washoff_mass_flux", "PERLND", "WSSD", "areal_mass_rate",
+         section="SEDMNT"),
+    Spec("land~pervious_soil~matrix__scour_mass_flux", "PERLND", "SCRSD", "areal_mass_rate", section="SEDMNT"),
+    # SOSED (WSSD + SCRSD) is left out: HSPF's SEDMNT report overwrites it in the OSV with the printed total over the
+    # print interval, in printed units (HPERSED.FOR, SDPRT: SOSED= PCFLX1(1)+ PCFLX1(2))
+    # IMPLND, section SOLIDS
+    Spec("land~impervious_surface_sediment__mass-per-area_density", "IMPLND", "SLDS", "areal_mass", True,
+         section="SOLIDS"),
+    Spec("land~impervious_sediment~outgoing__mass_flux", "IMPLND", "SOSLD", "areal_mass_rate", section="SOLIDS"),
+    # RCHRES, section SEDTRN: sand, silt and clay are elements 0 to 2 of HSPF's arrays, their total 3
+    *[Spec(f"channel_water_sediment~suspended{c}__mass_concentration", "RCHRES", "SSED", "concentration",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_bottom_sediment{c}__mass", "RCHRES", "RSED", "mass", section="SEDTRN", index=3 + i)
+      for i, c in enumerate(("_sand", "_silt", "_clay"))],
+    Spec("channel_bottom_sediment__mass", "RCHRES", "TSED", "mass", section="SEDTRN", index=1),
+    Spec("channel_bottom_sediment__thickness", "RCHRES", "BEDDEP", "length", section="SEDTRN"),
+    *[Spec(f"channel_entrance_water_x-section_sediment~suspended{c}__mass_flow_rate", "RCHRES", "ISED",
+           "mass_rate", section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_exit_water_x-section_sediment~suspended{c}__mass_flow_rate", "RCHRES", "ROSED", "mass_rate",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_water_sediment~suspended{c}__bed_deposition_mass_flow_rate", "RCHRES", "DEPSCR", "mass_rate",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
 ]
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
-         "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2"}
+         "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
+         "areal_mass": "kg m-2", "areal_mass_rate": "kg m-2 s-1", "concentration": "kg m-3", "mass": "kg",
+         "mass_rate": "kg s-1"}
 GRIDS = ["PERLND", "IMPLND", "RCHRES"]
 # NaN at time 0, before HSPF has computed a step
-FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux"}
+FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
 
 
 def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
@@ -147,7 +175,14 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     HTPRT prints at 112.37 BTU per deg C ft3 or 1000 kcal per deg C m3; and kcal/m2 per interval for the heat
     balance components QTOTAL to QBED in both unit systems (HTPRT's XFACTA: 0.369 BTU/ft2 per kcal/m2, or 1). The
     wrapper turns kcal into J at 4186.8 J per kcal, the International Table calorie HSPF's BTU factors match, and
-    deg C m3 into J at 1000 kcal per deg C m3."""
+    deg C m3 into J at 1000 kcal per deg C m3.
+
+    Land sediment is in short tons per acre in both unit systems: PERLND's detached storage DETS and its fluxes
+    (HPERSED.FOR "units are tons/acre", printed at 1.0 tons/ac or 2.241 tonnes/ha) and IMPLND's solids SLDS and
+    SOSLD (HIMPSLD.FOR, the same factors). RCHRES keeps concentrations in mg/l in both systems, and masses as
+    concentration times volume, mg/l ft3 (English) or mg/l m3 (metric): SEDTRN's suspended and bed storage and its
+    inflow, deposition and outflow (HRCHSED.FOR "(mg/l)*ft3 or (mg/l)*m3", printed at 3.121E-08 tons or 1.0E-06
+    tonnes per unit), and its bed depth BEDDEP in ft or m."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
     vol = CFS if english else 1.0
@@ -162,6 +197,11 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
         "heat": RHO_C * vol,
         "heat_rate": RHO_C * vol * per_s,
         "energy_flux": KCAL * per_s,
+        "areal_mass": TON_AC,
+        "areal_mass_rate": TON_AC * per_s,
+        "concentration": 1.0e-3,
+        "mass": 1.0e-3 * vol,
+        "mass_rate": 1.0e-3 * vol * per_s,
     }[kind]
 
 

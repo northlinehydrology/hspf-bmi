@@ -9,8 +9,8 @@ hspf-bmi is a general wrapper. Coupled basin studies are one use of it; anyone d
 another. So it exposes what the UCI already has and builds nothing for a particular use:
 
 - **Variables are the states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**: water,
-  temperature and heat (`docs/standard-names.md` lists them by section). Water stores and a reach's water
-  temperature can be set; fluxes are outputs.
+  temperature and heat, and sediment (`docs/standard-names.md` lists them by section). Water stores, a reach's water
+  temperature and land sediment storage can be set; fluxes are outputs.
 - **It adds no operations, connections, time series or tables, and changes no parameters.** If a coupling needs
   something the UCI does not have (a reach inflow from another model, say), the user builds it into the UCI first.
 - **What it changes** is where HSPF's inspans end, and, when a value is set, that one word of the operation's state.
@@ -69,6 +69,12 @@ its end, without pausing, so that its output files are complete.
   relative to 0 degC (ft3 or m3 by UUNITS), and its heat balance components in kcal/m2 per interval; the wrapper
   gives heat in J at HSPF's own 1000 kcal per degC m3 of water and 4186.8 J per kcal (the International Table
   calorie, which HSPF's BTU print factors match). Heat flows are W and the components W m-2, positive into the water.
+- **Sediment.** HSPF keeps land sediment in short tons per acre in both unit systems (`HPERSED.FOR`,
+  `HIMPSLD.FOR`), and a reach's sediment as concentration in mg/l and mass as mg/l times its volume (`HRCHSED.FOR`);
+  the wrapper gives kg m-2, kg m-3 and kg. PERLND's total sediment outflow (SOSED) is left out: HSPF's SEDMNT report
+  writes its printed total over the print interval, in printed units, into the OSV word the interval value is kept in
+  (`HPERSED.FOR`, SDPRT), so the word read at a pause after a report is not the interval's value. Its washoff and
+  scour, which add up to it, are both variables.
 - **Sections that are off.** A variable is NaN for an operation whose section is off in its ACTIVITY table (the
   model variable column of `docs/standard-names.md` names the section), and cannot be set there: a finite value
   set there is refused, and NaN, the value read there, is accepted and writes nothing.

@@ -1,8 +1,9 @@
 """Water quality values through the BMI against what HSPF printed for them.
 
-TEST10 (one PERLND, one IMPLND and five RCHRES, with every RCHRES section on) is stepped hourly through HspfBmi,
-every variable read at every pause, and compared with the report stock HSPF prints for the same run. HSPF prints
-PERLND 1, IMPLND 1 and reach 5 every month and reaches 1 to 4 once, for the year.
+TEST10 (one PERLND, one IMPLND and five RCHRES, with every RCHRES section on) and TEST07 (three PERLNDs with
+sediment, which TEST10 leaves out) are stepped hourly through HspfBmi, every variable read at every pause, and
+compared with the report stock HSPF prints for the same run. HSPF prints TEST10's PERLND 1, IMPLND 1 and reach 5
+every month and its reaches 1 to 4 once, for the year, and TEST07's PERLNDs every month.
 
 - A state is compared at the end of each month HSPF printed (and of the year).
 - A flux, read at every pause and multiplied by the step, is summed over the month (or year) and compared with the
@@ -24,13 +25,12 @@ import numpy as np
 import pytest
 
 from hspf_bmi import HspfBmi
-from hspf_bmi.bmi import CFS, FLUXES, KCAL, RHO_C, SPECS, read_uci
+from hspf_bmi.bmi import CFS, FT, KCAL, RHO_C, TON_AC, read_uci
 
-from conftest import STEP
+from conftest import STEP, run_stock
 
 IN = 0.0254
 NUM = re.compile(r"(?<![A-Za-z])[-+]?(?:\d+\.\d*|\.\d+)(?:E[-+]?\d+)?")
-KINDS = {s.name: s.kind for s in SPECS}
 YEAR = 0  # the period of HSPF's annual report
 
 
@@ -63,15 +63,19 @@ class Run:
         return self.series[name][:, self.ids[name].index(opno)]
 
 
-def run_hourly(folder: Path, uci: str, run_dir: Path) -> Run:
-    """The model through HspfBmi at its INDELT, every output read at every pause after the first."""
-    step = read_uci(folder / uci)["indelt"][0] * 60
+def configure(folder: Path, uci: str, run_dir: Path, step: int) -> Path:
     cfg = folder.parent / f"{run_dir.name}.toml"
     cfg.write_text(f'uci = "{(folder / uci).as_posix()}"\nrun_dir = "{run_dir.as_posix()}"\n'
                    f'hspf = "{STEP.as_posix()}"\ntime_step = {step}\n')
+    return cfg
+
+
+def run_hourly(folder: Path, uci: str, run_dir: Path) -> Run:
+    """The model through HspfBmi at its INDELT, every output read at every pause after the first."""
+    step = read_uci(folder / uci)["indelt"][0] * 60
     start = read_uci(folder / uci)["start"]
     m = HspfBmi()
-    m.initialize(str(cfg))
+    m.initialize(str(configure(folder, uci, run_dir, step)))
     names = m.get_output_var_names()
     rows: dict[str, list[np.ndarray]] = {n: [] for n in names}
     times = []
@@ -94,6 +98,17 @@ def test10(prepared, native10, tmp_path_factory):
     shutil.copytree(prepared, root / "model")
     run = run_hourly(root / "model", "TEST10.UCI", root / "run")
     return run, (native10 / "test10.out").read_text(errors="replace")
+
+
+@pytest.fixture(scope="module")
+def test07(standard_states, tmp_path_factory):
+    """TEST07 stepped hourly through HspfBmi, and stock HSPF's report for it."""
+    root = tmp_path_factory.mktemp("quality07")
+    shutil.copytree(standard_states["07"], root / "model")
+    shutil.copytree(standard_states["07"], root / "native")
+    run_stock(root / "native", "TEST07.UCI")
+    run = run_hourly(root / "model", "TEST07.UCI", root / "run")
+    return run, (root / "native" / "test07.out").read_text(errors="replace")
 
 
 # ---- HSPF's printed report
@@ -128,10 +143,11 @@ def printed(block: str, names: list[str]) -> dict[str, str]:
 
 
 def row(block: str, label: str) -> list[str]:
-    """The numbers HSPF printed on the first line that starts with a label."""
+    """The numbers HSPF printed on the first line that starts with a label and then a number."""
     for line in block.splitlines():
-        if line.strip().startswith(label):
-            return NUM.findall(line[line.index(label) + len(label) :])
+        rest = line.strip()[len(label) :].lstrip()
+        if line.strip().startswith(label) and NUM.match(rest):
+            return NUM.findall(rest)
     raise KeyError(f"no line starting {label!r}")
 
 
@@ -264,20 +280,113 @@ def test_a_set_water_temperature_reaches_hspf(config, tmp_path):
 
 
 def test_quality_values_set_are_written_exactly(config):
-    """A quality store set reaches HSPF's OSV bit for bit: a reach's water temperature (REAL), read back from HSPF
-    before it goes on."""
+    """A quality store set reaches HSPF's OSV bit for bit, in HSPF's own type (REAL): a reach's water temperature
+    and an IMPLND's solids storage, read back from HSPF before it goes on."""
     m = HspfBmi()
     m.initialize(str(config()))
     try:
         m.update_until(10 * 86400)
-        for name, i in (("channel_water__temperature", 4),):
+        for name, i in (("channel_water__temperature", 4),
+                        ("land~impervious_surface_sediment__mass-per-area_density", 0)):
             var = m._vars[name]
             info = m._osv[var.spec.optype][var.spec.word]
             new = m.get_value(name, np.empty(var.value.size))
-            new[i] += 1.37
+            new[i] = new[i] * 1.37 + 0.01
             m.set_value(name, new)
             m._write()
             word = m._engine.get_word(*var.ops[i].address(info["word"] + var.spec.index))
             assert np.array([word], "<u4").view("<f4")[0] == np.float32(new[i] / var.factor[i]), name
     finally:
         m.finalize()
+
+
+# ---- sediment
+
+def test_land_sediment_is_hspfs_own(test07, test10):
+    """TEST07's three PERLNDs: detached sediment storage at each month's end and its detachment, washoff and scour
+    over each month (SEDMNT), and TEST10's IMPLND: solids storage and washoff (SOLIDS), are what HSPF printed in
+    tons/ac (HSPF's internal unit for both)."""
+    run, out = test07
+    fluxes = {"DET": "land~pervious_surface_soil__detachment_mass_flux",
+              "WSSD": "land~pervious_surface_sediment~detached__washoff_mass_flux",
+              "SCRSD": "land~pervious_soil~matrix__scour_mass_flux"}
+    checked = 0
+    for perlnd in (1, 2, 3):
+        for period, page in pages(out, "PERVIOUS LAND SEGMENT", perlnd).items():
+            block = section(page, "SEDMNT")
+            got = printed(block, ["DETS", "COVER"])
+            dets = run.at_end("land~pervious_surface_sediment~detached__mass-per-area_density", period, perlnd)
+            assert matches(dets / TON_AC, got["DETS"]), (perlnd, period)
+            got = printed(block, ["WSSD", "SCRSD", "SOSED", "DET", "NVSI"])
+            for word, name in fluxes.items():
+                assert matches(run.total(name, period, perlnd) / TON_AC, got[word], TOTAL), (perlnd, period, word)
+            checked += 1
+    assert checked == 3 * 13
+    run, out = test10
+    for period, page in pages(out, "IMPERVIOUS LAND SEGMENT", 1).items():
+        block = section(page, "SOLIDS")
+        slds = run.at_end("land~impervious_surface_sediment__mass-per-area_density", period, 1)
+        assert matches(slds / TON_AC, printed(block, ["SLDS"])["SLDS"]), period
+        sosld = run.total("land~impervious_sediment~outgoing__mass_flux", period, 1)
+        assert matches(sosld / TON_AC, printed(block, ["SOSLD"])["SOSLD"], TOTAL), period
+
+
+def test_reach_sediment_is_hspfs_own(test10):
+    """Each reach's suspended sand, silt, clay and total at each month's and the year's end (mg/l), its bed storage
+    (tons) and bed depth (ft), and its inflow, deposition and outflow over each month and the year (tons), are what
+    HSPF printed (SEDTRN; masses printed at 3.121E-08 tons per mg/l ft3, HRCHSED.FOR, SEDPRT)."""
+    run, out = test10
+    tons = 3.121e-8 / (1.0e-3 * CFS)  # tons per kg, as HSPF prints them from mg/l ft3
+    parts = ("_sand", "_silt", "_clay", "")
+    fluxes = {"TOTAL INFLOWS": "channel_entrance_water_x-section_sediment~suspended{}__mass_flow_rate",
+              "DEPOSITION/SCOUR": "channel_water_sediment~suspended{}__bed_deposition_mass_flow_rate",
+              "TOTAL OUTFLOWS": "channel_exit_water_x-section_sediment~suspended{}__mass_flow_rate"}
+    checked = 0
+    for reach in range(1, 6):
+        for period, page in pages(out, "REACH/MIXED-RESERVOIR", reach).items():
+            block = section(page, "SEDTRN")
+            conc, bed = row(block, "CONC. IN SUSPENSION (MG/L)"), row(block, "BED")
+            for k, part in enumerate(parts):
+                value = run.at_end(f"channel_water_sediment~suspended{part}__mass_concentration", period, reach)
+                assert matches(value * 1.0e3, conc[k]), (reach, period, "conc", part)
+                value = run.at_end(f"channel_bottom_sediment{part}__mass", period, reach)
+                assert matches(value * tons, bed[k]), (reach, period, "bed", part)
+            depth = run.at_end("channel_bottom_sediment__thickness", period, reach)
+            assert matches(depth / FT, row(block, "BED DEPTH (FT)")[0]), (reach, period)
+            for label, name in fluxes.items():
+                got = row(block, label)
+                for k, part in enumerate(parts):
+                    value = run.total(name.format(part), period, reach)
+                    assert matches(value * tons, got[k], TOTAL), (reach, period, label, part)
+            checked += 1
+    assert checked == 13 + 4
+
+
+def test_a_set_sediment_store_reaches_hspf(standard_states, tmp_path):
+    """TEST07: a PERLND's detached sediment storage set twice as large reaches HSPF's OSV bit for bit, and HSPF
+    carries it on: an hour later the store is larger than the unchanged run's by what was added, less any extra
+    washoff (HPERSED.FOR: DETS gains DET and loses WSSD). HSPF's own special actions change this store for tillage."""
+    name, washoff = ("land~pervious_surface_sediment~detached__mass-per-area_density",
+                     "land~pervious_surface_sediment~detached__washoff_mass_flux")
+    shutil.copytree(standard_states["07"], tmp_path / "model")
+    runs = {}
+    for label, factor in (("base", 1.0), ("more", 2.0)):
+        m = HspfBmi()
+        m.initialize(str(configure(tmp_path / "model", "TEST07.UCI", tmp_path / f"run-{label}", 3600)))
+        try:
+            m.update_until(150 * 86400 + 12 * 3600)  # noon, so not the day's first interval (when ATACH runs)
+            dets = m.get_value(name, np.empty(3))
+            added = dets[0] * (factor - 1.0)
+            dets[0] *= factor
+            m.set_value(name, dets)
+            m._write()
+            var = m._vars[name]
+            word = m._engine.get_word(*var.ops[0].address(m._osv["PERLND"]["DETS"]["word"]))
+            assert np.array([word], "<u4").view("<f4")[0] == np.float32(dets[0] / var.factor[0])
+            m.update()
+            runs[label] = (added, m.get_value(name, np.empty(3))[0], m.get_value(washoff, np.empty(3))[0] * 3600)
+        finally:
+            m.finalize()
+    added, more, washed = runs["more"][0], runs["more"][1] - runs["base"][1], runs["more"][2] - runs["base"][2]
+    assert added > 0
+    assert more == pytest.approx(added - washed, rel=1e-5)

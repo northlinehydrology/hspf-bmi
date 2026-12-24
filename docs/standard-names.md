@@ -4,7 +4,7 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Four of the 45 are on it.
+so most names here are new: built by the rules, not on the registry. Seven of the 72 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES. A variable's value is NaN for an operation whose section (the model
@@ -30,6 +30,12 @@ variable column names it) is off in its ACTIVITY table. Every input is also an o
   heat balance components follow the registry's surface energy names: radiation as `radiation~incoming~shortwave`
   and `radiation~net~longwave`, other heat as `heat~net~latent`, `heat~net~sensible` or the process it comes from
   (`heat~precipitation`, `heat~net~conduction`), each an `energy_flux` (W m-2), positive into the water.
+- **Sediment.** Land sediment storage is a `mass-per-area_density` (kg m-2) and its fluxes are `mass_flux`
+  (kg m-2 s-1) named by process (`detachment`, `washoff`, `scour`), as the registry writes `precipitation_mass_flux`.
+  A reach's suspended sediment follows the registry's `channel_water_sediment~suspended__mass_concentration` and
+  `channel_exit_water_x-section_sediment~suspended__mass_flow_rate`; HSPF's sand, silt and clay are separate objects
+  after it (`sediment~suspended_sand`), as in swatplus-bmi. Deposition is swatplus-bmi's
+  `bed_deposition_mass_flow_rate`, negative for scour. Concentrations are kg m-3 and masses kg.
 
 `tests/test_standard_names.py` holds this table to the code: every name passes the CSN grammar, the table lists
 exactly the names the wrapper can return with their units and direction, and each status matches the registry.
@@ -81,3 +87,30 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `channel_water_surface_heat~net~sensible__energy_flux` | out | W m-2 | new | `sea_surface_water_heat~net~sensible__energy_flux` | RCHRES HTRCH `QCON` | conduction and convection with the air |
 | `channel_water_surface_heat~precipitation__energy_flux` | out | W m-2 | new | | RCHRES HTRCH `QPREC` | heat brought by precipitation on the surface |
 | `channel_bottom_water_heat~net~conduction__energy_flux` | out | W m-2 | new | `sea_bottom_water_heat~net__energy_flux` | RCHRES HTRCH `QBED` | conduction with the bed |
+| `land~pervious_surface_sediment~detached__mass-per-area_density` | in, out | kg m-2 | new | `sea_bottom_sediment__mass-per-volume_density` | PERLND SEDMNT `DETS` | detached sediment storage |
+| `land~pervious_surface_soil__detachment_mass_flux` | out | kg m-2 s-1 | new | | PERLND SEDMNT `DET` | sediment detached from the soil by rain |
+| `land~pervious_surface_sediment~detached__washoff_mass_flux` | out | kg m-2 s-1 | new | | PERLND SEDMNT `WSSD` | washoff of detached sediment |
+| `land~pervious_soil~matrix__scour_mass_flux` | out | kg m-2 s-1 | new | `glacier_top_ice_wind__scour_rate` | PERLND SEDMNT `SCRSD` | scour of the soil matrix |
+| `land~impervious_surface_sediment__mass-per-area_density` | in, out | kg m-2 | new | | IMPLND SOLIDS `SLDS` | solids storage on the surface |
+| `land~impervious_sediment~outgoing__mass_flux` | out | kg m-2 s-1 | new | | IMPLND SOLIDS `SOSLD` | washoff of solids |
+| `channel_water_sediment~suspended_sand__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES SEDTRN `SSED(1)` | suspended sand |
+| `channel_water_sediment~suspended_silt__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES SEDTRN `SSED(2)` | suspended silt |
+| `channel_water_sediment~suspended_clay__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | RCHRES SEDTRN `SSED(3)` | suspended clay |
+| `channel_water_sediment~suspended__mass_concentration` | out | kg m-3 | registry | | RCHRES SEDTRN `SSED(4)` | suspended sediment, all three |
+| `channel_bottom_sediment_sand__mass` | out | kg | new | `sea_bottom_sediment__mass-per-volume_density` | RCHRES SEDTRN `RSED(4)` | sand in the bed |
+| `channel_bottom_sediment_silt__mass` | out | kg | new | `sea_bottom_sediment__mass-per-volume_density` | RCHRES SEDTRN `RSED(5)` | silt in the bed |
+| `channel_bottom_sediment_clay__mass` | out | kg | new | `sea_bottom_sediment__mass-per-volume_density` | RCHRES SEDTRN `RSED(6)` | clay in the bed |
+| `channel_bottom_sediment__mass` | out | kg | new | `sea_bottom_sediment__mass-per-volume_density` | RCHRES SEDTRN `TSED(2)` | sediment in the bed, all three |
+| `channel_bottom_sediment__thickness` | out | m | registry | | RCHRES SEDTRN `BEDDEP` | bed depth |
+| `channel_entrance_water_x-section_sediment~suspended_sand__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES SEDTRN `ISED(1)` | sand carried in |
+| `channel_entrance_water_x-section_sediment~suspended_silt__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES SEDTRN `ISED(2)` | silt carried in |
+| `channel_entrance_water_x-section_sediment~suspended_clay__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES SEDTRN `ISED(3)` | clay carried in |
+| `channel_entrance_water_x-section_sediment~suspended__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES SEDTRN `ISED(4)` | sediment carried in, all three |
+| `channel_exit_water_x-section_sediment~suspended_sand__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES SEDTRN `ROSED(1)` | sand carried out, all exits |
+| `channel_exit_water_x-section_sediment~suspended_silt__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES SEDTRN `ROSED(2)` | silt carried out, all exits |
+| `channel_exit_water_x-section_sediment~suspended_clay__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES SEDTRN `ROSED(3)` | clay carried out, all exits |
+| `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | out | kg s-1 | registry | | RCHRES SEDTRN `ROSED(4)` | sediment carried out, all exits |
+| `channel_water_sediment~suspended_sand__bed_deposition_mass_flow_rate` | out | kg s-1 | new | | RCHRES SEDTRN `DEPSCR(1)` | sand deposited on the bed (negative: scoured) |
+| `channel_water_sediment~suspended_silt__bed_deposition_mass_flow_rate` | out | kg s-1 | new | | RCHRES SEDTRN `DEPSCR(2)` | silt deposited on the bed (negative: scoured) |
+| `channel_water_sediment~suspended_clay__bed_deposition_mass_flow_rate` | out | kg s-1 | new | | RCHRES SEDTRN `DEPSCR(3)` | clay deposited on the bed (negative: scoured) |
+| `channel_water_sediment~suspended__bed_deposition_mass_flow_rate` | out | kg s-1 | new | | RCHRES SEDTRN `DEPSCR(4)` | sediment deposited on the bed, all three (negative: scoured) |
