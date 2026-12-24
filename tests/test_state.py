@@ -11,8 +11,11 @@ after a load, and the states refused.
 
 from __future__ import annotations
 
+import gzip
+import io
 import json
 import shutil
+import tarfile
 import warnings
 from pathlib import Path
 
@@ -214,8 +217,10 @@ def test_a_load_into_a_run_that_has_gone_on(bound10, tmp_path):
     b.set_value(INFLOW, np.array([3.0, 3.0]))
     b.update_until(60 * DAY)
     b.set_value(LZ, np.array([0.0]))
+    held = b.get_value_ptr(LZ)
     b.load_state(tmp_path / "state")
     assert b.get_current_time() == 150 * DAY
+    assert np.array_equal(held, b.get_value(LZ, np.empty(1)))  # a get_value_ptr array shows the loaded run
     finish(b)
     assert same_files(tmp_path / "a", tmp_path / "b", bound10 / "BOUND10.UCI") == {}
 
@@ -292,9 +297,20 @@ def edited(state: Path, dest: Path, **changes) -> Path:
     return dest
 
 
+def tarred(files: dict[str, bytes]) -> bytes:
+    """A gzipped tar holding these files, by their names."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
 def test_states_refused(bound10, saved, tmp_path):
     """A state is loaded only into a run of the same model files, time step and HSPF build, from an intact
-    folder; a refused state leaves the run as it was."""
+    folder or get_state's bytes; a refused state leaves the run as it was."""
     b = bound(bound10, tmp_path / "b")
     b.update_until(10 * DAY)
     with pytest.raises(ValueError, match="another HSPF build"):
@@ -305,6 +321,16 @@ def test_states_refused(bound10, saved, tmp_path):
         b.load_state(edited(saved, tmp_path / "format", format="something else"))
     with pytest.raises(ValueError, match="not an hspf-bmi state"):
         b.load_state(tmp_path)
+    keys = edited(saved, tmp_path / "keys")
+    s = json.loads((keys / "state.json").read_text())
+    del s["pause"]
+    (keys / "state.json").write_text(json.dumps(s))
+    with pytest.raises(ValueError, match="not an hspf-bmi state: state.json has no pause"):
+        b.load_state(keys)
+    for junk in (b"not a state", gzip.compress(b"not a tar"), tarred({"state/state.json": b"{}"}),
+                 tarred({"state/state.json": (saved / "state.json").read_bytes(), "../written.bin": b""})):
+        with pytest.raises(ValueError, match="not an hspf-bmi state"):
+            b.set_state(junk)
     assert b.get_current_time() == 10 * DAY
     b.update()  # the run goes on
     b.finalize()
@@ -347,6 +373,44 @@ def test_saves_refused(bound10, saved, tmp_path):
         b.load_state(saved)
 
 
+def test_a_state_saved_in_the_models_folder(bound10, tmp_path):
+    """A state saved inside the model's folder is not one of the model's files, as a run folder is not: the run can
+    be saved again, a run started after can load it, and its run folder holds no copy of it."""
+    a = bound(bound10, tmp_path / "a")
+    warm_up(a)
+    a.save_state(bound10 / "states" / "day-150")
+    a.update_until(200 * DAY)
+    a.save_state(bound10 / "states" / "day-200")
+    finish(a)
+    b = bound(bound10, tmp_path / "b")
+    assert not (tmp_path / "b" / "states" / "day-150").exists()
+    b.load_state(bound10 / "states" / "day-150")
+    assert b.get_current_time() == 150 * DAY
+    finish(b)
+    assert same_files(tmp_path / "a", tmp_path / "b", bound10 / "BOUND10.UCI") == {}
+
+
+def test_a_load_that_fails_in_hspf_leaves_the_model_finalized(bound10, saved, tmp_path, monkeypatch):
+    """A state checked and found good can still fail while HSPF repeats it (HSPF stopping, say). The run it replaced
+    is gone by then, so the model is left finalized, with no HSPF running and its run folder free."""
+    from hspf_bmi import bmi
+    from hspf_bmi.engine import Engine
+
+    b = bound(bound10, tmp_path / "b")
+    b.update_until(10 * DAY)
+
+    def fails(self, written, to):
+        raise HspfError("HSPF stopped")
+
+    monkeypatch.setattr(Engine, "replay", fails)
+    with pytest.raises(HspfError, match="HSPF stopped"):
+        b.load_state(saved)
+    with pytest.raises(RuntimeError, match="not initialized"):
+        b.update()
+    assert b._run_dir not in bmi._IN_USE
+    b.finalize()  # finalize after that is harmless
+
+
 def test_hspf_checks_a_replay(bound10, tmp_path):
     """HSPF refuses a replay with a word outside its memory, and the run stays where it was."""
     m = bound(bound10, tmp_path / "m")
@@ -355,5 +419,6 @@ def test_hspf_checks_a_replay(bound10, tmp_path):
     with pytest.raises(HspfError, match="bad_replay"):
         m._engine.replay(np.array([[1, 3, 1, 1, 0]]), 5)
     assert m.get_current_time() == 0
+    assert not (m._engine.run_dir / ".hspf-bmi-replay.bin").exists()
     m.update()
     m.finalize()

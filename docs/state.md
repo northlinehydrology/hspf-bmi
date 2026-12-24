@@ -73,6 +73,9 @@ A folder with two files:
    as usual, and the wrapper checks that it is the saved pause.
 4. The values set since the saved pause and the inflows held are put back for the next update.
 
+If HSPF fails while it repeats the run, the model is left finalized, with no HSPF running: the run it replaced is
+gone by then. A `get_value_ptr` array held across a load shows the loaded run.
+
 A loaded run can be saved again. Its record holds the words it repeated, then the words written after.
 
 ## What is exact
@@ -91,6 +94,12 @@ A loaded run can be saved again. Its record holds the words it repeated, then th
   writes the saved run's files and reads its values.
 - A loaded run saved again, a load into a run that has gone on with values set, two scenarios from one saved
   warm-up, and `get_state` with `set_state` (hourly): each writes what the same run unbroken writes.
+
+On a real model, the Salinas Valley model's upper half (`USVS.uci`, 826 operations; `docs/real-models.md`) cut to
+two years and stepped daily: the lower zone of every PERLND was set on day 100 (387 words) and the run saved on day
+365. A second `HspfBmi` loaded it in 16.5 s and both ran to the end. Every file HSPF wrote was the saved run's, byte
+for byte (`USVS.ech`, `USVS.hbn`), the output WDM file held the same series, and every variable read after the load
+was the saved run's, bit for bit. This was run by hand before 0.3.0, not by the tests.
 
 The record of words does not depend on the platform, and neither does the repeat. The tests pass on macOS (Apple
 M-series, gfortran 16.1) and on Linux in a Debian 13 container (arm64, gfortran 14.2), each built with HEC-DSS. CI
@@ -132,9 +141,12 @@ coupling that sets 100 values each day for 10 years writes at most 365,000 words
   differ is refused too.
 - A save or a load once any file in the model's folder has changed since `initialize`: the run could no longer be
   repeated from them. A file added to the folder counts. Basin Ledger keeps its configuration files outside the
-  model's folder.
+  model's folder. Folders hspf-bmi made are not the model's files: a run folder, and a state saved inside the
+  model's folder, which is not copied into run folders either.
 - A save to a folder that exists, and a save or a load before `initialize` or after `finalize`.
-- A `written.bin` that is not the one saved with its `state.json`.
+- A `written.bin` that is not the one saved with its `state.json`, a `state.json` without one of its keys, and bytes
+  that are not `get_state`'s. `set_state` reads only the tar's `state/state.json` and `state/written.bin`, so
+  nothing else in the bytes is written anywhere. Each is a `ValueError`, as every refused state is.
 
 ## Platforms
 

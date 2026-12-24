@@ -25,6 +25,7 @@ import tempfile
 import tomllib
 import warnings
 import weakref
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -48,6 +49,9 @@ RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m
 UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
 F4_MAX = float(np.finfo(np.float32).max)  # the largest REAL HSPF can hold
 STATE_FORMAT = "hspf-bmi state 1"  # save_state's folder (docs/state.md)
+# what a state.json holds besides its format and the hspf-bmi version that wrote it
+STATE_KEYS = ("hspf", "uci", "files", "time_step", "start", "pause", "time", "done", "words", "written", "pending",
+              "inflows")
 
 
 @dataclass(frozen=True)
@@ -477,14 +481,19 @@ def _f4_bits(x: float) -> int:
     return int(np.array([x], "<f4").view("<i4")[0])
 
 
+def _made_by_hspf_bmi(folder: Path) -> bool:
+    """A run folder (it holds the marker) or a state save_state wrote (state.json and written.bin)."""
+    return (folder / MARKER).exists() or ((folder / "state.json").is_file() and (folder / "written.bin").is_file())
+
+
 def _model_files(model: Path, run_dir: Path, msg: Path) -> dict[str, Path]:
     """The files initialize copies into the run folder, by their path there: the model's folder without the run
-    folder or any other folder hspf-bmi made (as _make_run_dir copies it), and HSPF's message file if the folder has
-    none."""
+    folder or any other folder hspf-bmi made, run folder or saved state (as _make_run_dir copies it), and HSPF's
+    message file if the folder has none."""
     files = {}
     for folder, dirs, names in os.walk(model, followlinks=True):
         here = Path(folder)
-        dirs[:] = sorted(d for d in dirs if (here / d).resolve() != run_dir and not (here / d / MARKER).exists())
+        dirs[:] = sorted(d for d in dirs if (here / d).resolve() != run_dir and not _made_by_hspf_bmi(here / d))
         for name in sorted(names):
             files[(here / name).relative_to(model).as_posix()] = here / name
     if not (model / "hspfmsg.wdm").exists():
@@ -538,8 +547,8 @@ class HspfBmi(Bmi):
     NaN while an entry gives its dataset's values, and a value set holds from the next update until set again (NaN
     gives the dataset back).
     States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
-    that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
-    UUNITS).
+    that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI
+    (RCHRES by its UUNITS).
     """
 
     def __init__(self):
@@ -652,7 +661,8 @@ class HspfBmi(Bmi):
         """A fresh copy of the model's folder for HSPF to run in. A folder hspf-bmi made before is emptied and used
         again unless a live instance in this process runs there, when a sibling (run-2, run-3, ...) is used instead;
         any other existing folder is refused. The copy leaves out the run folder itself and any other folder
-        hspf-bmi made, so a run folder inside the model's folder is not copied into itself."""
+        hspf-bmi made, run folder or saved state, so a run folder inside the model's folder is not copied into itself
+        and a state saved there is not copied with the model."""
         base, n = run_dir, 1
         while run_dir in _IN_USE:
             n += 1
@@ -668,7 +678,7 @@ class HspfBmi(Bmi):
         (run_dir / MARKER).write_text(f"copied from {model}\n")
 
         def leave_out(folder: str, names: list[str]) -> list[str]:
-            return [n for n in names if (Path(folder) / n).resolve() == run_dir or (Path(folder) / n / MARKER).exists()]
+            return [n for n in names if (Path(folder) / n).resolve() == run_dir or _made_by_hspf_bmi(Path(folder) / n)]
 
         shutil.copytree(model, run_dir, ignore=leave_out, dirs_exist_ok=True)
         return run_dir
@@ -884,7 +894,8 @@ class HspfBmi(Bmi):
         HSPF then runs from START to the saved pause in the same windows, with the saved words written at the pauses
         they were written at and no other pause, so it writes its files up to there as the saved run did and carries
         on exactly as the saved run would have. That takes HSPF's own run time from START to the saved pause
-        (docs/state.md).
+        (docs/state.md). If HSPF fails while it repeats the run, the model is left finalized: the run it replaced is
+        gone by then.
         """
         self._check_open()
         src = Path(path).resolve()
@@ -924,6 +935,9 @@ class HspfBmi(Bmi):
             state = json.loads((src / "state.json").read_text())
             if not isinstance(state, dict) or state.get("format") != STATE_FORMAT:
                 raise ValueError(f"no {STATE_FORMAT!r}")
+            missing = [k for k in STATE_KEYS if k not in state]
+            if missing:
+                raise ValueError(f"state.json has no {', '.join(missing)}")
             written = np.fromfile(src / "written.bin", dtype="<i4")
         except (OSError, ValueError) as e:
             raise ValueError(f"{src} is not an hspf-bmi state: {e}") from None
@@ -956,11 +970,21 @@ class HspfBmi(Bmi):
             return buf.getvalue()
 
     def set_state(self, state: bytes) -> None:
-        """Replace this model's run with a state from get_state (as load_state)."""
+        """Replace this model's run with a state from get_state (as load_state). Only the tar's two files are read,
+        each into a folder of its own making, so nothing else in it is written anywhere."""
         with tempfile.TemporaryDirectory() as tmp:
-            with tarfile.open(fileobj=io.BytesIO(state), mode="r:gz") as tar:
-                tar.extractall(tmp, filter="data")
-            self.load_state(Path(tmp) / "state")
+            folder = Path(tmp) / "state"
+            folder.mkdir()
+            try:
+                with tarfile.open(fileobj=io.BytesIO(state), mode="r:gz") as tar:
+                    for name in ("state.json", "written.bin"):
+                        f = tar.extractfile(f"state/{name}")
+                        if f is None:
+                            raise KeyError(f"state/{name} is not a file")
+                        (folder / name).write_bytes(f.read())
+            except (tarfile.TarError, KeyError, OSError, EOFError, zlib.error) as e:
+                raise ValueError(f"the bytes are not an hspf-bmi state (get_state): {e}") from None
+            self.load_state(folder)
 
     def _build_digest(self) -> str:
         if self._build is None:

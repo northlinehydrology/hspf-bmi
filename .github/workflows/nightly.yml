@@ -7,6 +7,9 @@
 # published: the Salinas Valley Watershed Model (USGS, 1,506 operations), its first year stock and through HspfBmi
 #   daily, every file compared (tests/test_real_model.py). Its data release is 263 MB, too much for every push; the
 #   archive is cached by its checksum, so ScienceBase is asked for it only when the cache is gone.
+# wheel: the publish workflow's check on this commit, on Linux, macOS and Windows: a wheel built from it, installed
+#   alone, builds its own HSPF and runs the whole suite from a folder outside the checkout (tools/check_wheel.py). A
+#   test that reads a file the check doesn't copy fails here, not at a release.
 # bmi-tester: CSDMS's BMI conformance tests from the newest commit on bmi-tester's main, past the one pyproject.toml
 #   pins, as an early warning of a change in what the tests ask. Not pinned; a failure here doesn't fail the run.
 
@@ -108,6 +111,29 @@ jobs:
         env:
           HSPFBMI_REQUIRE: "1"
         run: uv run --no-sync pytest -q -rs -p no:warnings --timeout=1500 tests/test_real_model.py
+
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    name: The release check on ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: gfortran (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q gfortran && gfortran --version | head -1
+      - if: runner.os != 'Linux'
+        uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+          version: 13
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked
+      - name: A wheel of this commit, installed alone, building its own HSPF, run against the suite
+        run: uv run python tools/check_wheel.py
 
   bmi-tester:
     continue-on-error: true
