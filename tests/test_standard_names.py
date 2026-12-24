@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from hspf_bmi.bmi import SPECS, UNITS, HspfBmi
+from conftest import with_entries
+from hspf_bmi.bmi import BOUNDARY, SPECS, UNITS, HspfBmi
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "standard-names.md"
@@ -23,7 +24,7 @@ CSN = re.compile(r"^[a-z]([a-zA-Z0-9~-]|_(?!_))*(__)[a-z0-9]([a-z0-9~-]|_(?!_))*
 
 def _wrapper_names() -> dict[str, tuple[str, str]]:
     """Every name the wrapper can return -> (in/out, units)."""
-    return {s.name: ("in, out" if s.settable else "out", UNITS[s.kind]) for s in SPECS}
+    return {s.name: ("in, out" if s.settable else "out", UNITS[s.kind]) for s in [*SPECS, BOUNDARY]}
 
 
 def _registry() -> set[str]:
@@ -86,14 +87,16 @@ def test_status_matches_the_registry():
             assert close in reg, f"{name}: {close} isn't on the registry"
 
 
-def test_a_model_returns_names_in_the_table(config):
-    """TEST10, initialized: its inputs and outputs are in the table, with their units and direction."""
+def test_a_model_returns_names_in_the_table(config, tmp_path):
+    """BOUND10 (TEST10 with reach inflows that can be set), initialized: its inputs and outputs are in the table, with
+    their units and direction."""
+    config()
     m = HspfBmi()
-    m.initialize(str(config()))
+    m.initialize(str(config(uci=with_entries(tmp_path / "model", "BOUND10").as_posix())))
     try:
         table, inputs = _table(), set(m.get_input_var_names())
         assert inputs <= set(m.get_output_var_names())
-        assert len(m.get_output_var_names()) == len(SPECS)  # TEST10 has all three operation types
+        assert len(m.get_output_var_names()) == len(SPECS) + 1  # all three operation types, and the inflows
         for name in m.get_output_var_names():
             assert table[name]["units"] == m.get_var_units(name), name
             assert table[name]["in/out"] == ("in, out" if name in inputs else "out"), name

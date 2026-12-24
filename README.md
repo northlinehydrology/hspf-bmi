@@ -83,14 +83,26 @@ time_step = 86400
 
 The wrapper exposes the model as built: it adds no operations, connections or time series and changes no tables.
 
-- **Variables** are the water states and fluxes of the ingroup's operations, in SI: PERLND stores (canopy, surface,
+- **Variables** are the states and fluxes of the ingroup's operations, in SI. Water: PERLND stores (canopy, surface,
   upper zone, interflow, lower zone, active groundwater) and fluxes (moisture supply, surface runoff, interflow,
   groundwater outflow, total outflow, deep percolation, potential and actual ET); IMPLND stores and fluxes; RCHRES
-  volume, depth, outflow, inflow, precipitation and evaporation. Stores can be set; fluxes are outputs.
+  volume, depth, outflow, inflow, precipitation and evaporation. Water quality: soil and outflow temperatures
+  (PSTEMP, PWTGAS, IWTGAS) and a reach's water temperature and heat balance (HTRCH); land sediment (SEDMNT, SOLIDS)
+  and a reach's sand, silt and clay (SEDTRN); dissolved oxygen and carbon dioxide in land outflows, and a reach's
+  dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores, a reach's water temperature and land
+  sediment storage can be set; fluxes are outputs, each a mean over HSPF's last time step (a reach's outflow rate at
+  the step's end has a name of its own).
+- **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`) can be set, so another
+  model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the inflow set from
+  the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
 - **Grids:** one per operation type, each operation a point, in the order HSPF runs them.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
-- **Refused:** a UCI with more than one ingroup, and a time step that is not a whole number of the ingroup's step.
+- **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, and a time step that is
+  not a whole number of the ingroup's step.
+
+[examples/daily.py](examples/daily.py) steps RESPEC's TEST10 a day at a time and puts water into a lower zone on one
+day.
 
 ## What the tests found
 
@@ -108,13 +120,15 @@ Every file stock HSPF writes is compared:
 The models cover PERLND, IMPLND and RCHRES with snow, water, sediment, heat, pesticides, nutrients and plankton,
 utility operations, special actions, English and metric units, and 30-minute to daily steps. With no pauses, the
 stepping build writes what stock HSPF writes. Daily, every model matches except where HSPF's own results already
-depend on its inspan layout, in two places the note describes. The wrapper doesn't check for them yet; two rules keep
-a run clear of them:
+depend on its inspan layout, in two places the note describes. `initialize` checks for both:
 
-- an input dataset with no value at the run's first point is shifted one interval in HSPF's first inspan only, so
-  datasets should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
-- the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than a day differ
-  for it (TEST15 hourly). Daily windows, the default, do not.
+- where the run's first WDM read starts before its dataset's data, at a longer step than the run's, HSPF's WDM
+  library places that read's values early, for longer in an unbroken run than in a stepped one. `initialize` warns
+  (`HspfWarning`); starting the run a step later clears it (TEST05 and TEST11 warn and differ; started a day later,
+  they match);
+- the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows that end inside a day
+  would carry one PERLND's ratio to another. `initialize` refuses them where a PERLND but the last uses the option
+  (TEST15 hourly). Daily windows, the default, are unaffected.
 
 WDM files can also differ in storage alone: WDM stores a value within 1e-8 of the one before it in the same write as
 a repeat, and a stepped run writes in shorter pieces, so it keeps a few such values as computed (TEST16, TEST12).
@@ -122,10 +136,19 @@ a repeat, and a stepped run writes in shorter pieces, so it keeps a few such val
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
 
-Through the BMI (`tests/test_stepping.py`, `tests/test_run_folders.py`):
+Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`, `tests/test_inflows.py`,
+`tests/test_run_folders.py`):
 
 - values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
   units, and a reach's volume, depth and outflow (TEST10);
+- over each hourly step for four months of TEST10, every PERLND's, IMPLND's and reach's stores change by what its
+  fluxes say, to single precision;
+- HSPF's internal units convert to SI exactly;
+- a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads
+  the entry's dataset; NaN gives the dataset back, and entries left alone change nothing, bit for bit;
+- every water quality variable equals what HSPF printed for it (`tests/test_quality.py`, TEST07 and TEST10 stepped
+  hourly): states at each month's and the year's end, and fluxes summed over each month and the year, to half a unit
+  of the last printed digit;
 - a value set reaches HSPF's state bit for bit in HSPF's own type (REAL, and RCHRES's DOUBLE PRECISION volume), and
   HSPF computes from it;
 - writing every store back at every pause leaves TEST10's results unchanged, and the same test fails when one store
@@ -135,7 +158,7 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_run_folders.py`):
 - each instance runs in a copy of its own, a run folder inside the model's folder is never copied into itself, and
   an instance dropped without `finalize` stops its HSPF.
 
-CSDMS's bmi-tester passes every stage (`tools/bmi_conformance.py`), and every variable name is checked against the
+CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows (`tools/bmi_conformance.py`), and every variable name is checked against the
 pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
 
 ## Build HSPF
@@ -158,8 +181,8 @@ uv run pytest
 
 The tests run RESPEC's standard test models from the downloaded source and skip without the build
 (`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about
-two minutes on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same
-models at any window and writes a table of results.
+two minutes on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build
+directly over the same models at any window and writes a table of results.
 
 ## Prior work
 

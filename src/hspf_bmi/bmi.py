@@ -7,7 +7,8 @@ inspans) and lets HSPF go on. Nothing in HSPF is changed and nothing is restarte
 HSPF's unbroken results (docs/feasibility.md says where HSPF's own output depends on its inspan layout).
 
 The wrapper exposes the model as built. Its variables are the PERLND, IMPLND and RCHRES water states and fluxes the
-UCI's operations already compute; it adds no operations, connections or time series, and changes no tables.
+UCI's operations already compute, and the reach inflows the UCI already reads from a WDM file; it adds no operations,
+connections or time series, and changes no tables.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import os
 import re
 import shutil
 import tomllib
+import warnings
 import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -34,6 +36,10 @@ _IN_USE: set[Path] = set()
 IN = 0.0254  # m per inch
 FT = 0.3048
 CFS = FT**3  # m3 per ft3
+TON_AC = 907.18474 / 4046.8564224  # kg m-2 per short ton per acre
+KCAL = 4186.8  # J per kcal (International Table calorie, which HSPF's BTU print factors match)
+RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m3 (HRCHHTR.FOR, HTPRT)
+UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
 
 
 @dataclass(frozen=True)
@@ -43,13 +49,24 @@ class Spec:
     name: str
     optype: str
     word: str  # the variable's name in HSPF's include file (tools/osvmap.py)
-    kind: str  # states: "depth", "volume", "length"; fluxes: "depth_rate", "volume_rate", "flow"
+    kind: str  # its internal unit, for _factor and UNITS
     settable: bool = False
     layers: int = 1  # words summed (PERLND's canopy has five layers)
+    section: str = ""  # the HSPF section the word belongs to (FLAGS); blank is the operation type's water section
+    index: int = 0  # the element of an array word, from 0 (RCHRES SSED: sand 0, silt 1, clay 2, total 3)
+    option: str = ""  # a flag within the section that must also be on (NUTRX's TAMFG, NO2FG and PO4FG)
+
+    @property
+    def flag_section(self) -> str:
+        return self.section or WATER[self.optype]
 
 
-# Section flags: a variable is NaN, and cannot be set, where its section is off in the ACTIVITY table
-FLAGS = {"PERLND": "PWATFG", "IMPLND": "IWATFG", "RCHRES": "HYDRFG"}
+# Section flags: a variable is NaN, and cannot be set, where its section is off in the ACTIVITY table (or its
+# option flag is off)
+WATER = {"PERLND": "PWATER", "IMPLND": "IWATER", "RCHRES": "HYDR"}
+FLAGS = {"PWATER": "PWATFG", "PSTEMP": "PSTFG", "PWTGAS": "PWGFG", "SEDMNT": "SEDFG",
+         "IWATER": "IWATFG", "IWTGAS": "IWGFG", "SOLIDS": "SLDFG",
+         "HYDR": "HYDRFG", "HTRCH": "HTFG", "SEDTRN": "SEDFG", "OXRX": "OXFG", "NUTRX": "NUTFG"}
 
 SPECS = [
     # PERLND, section PWATER
@@ -77,32 +94,167 @@ SPECS = [
     # RCHRES, section HYDR
     Spec("channel_water__volume", "RCHRES", "VOL", "volume", True),
     Spec("channel_water__depth", "RCHRES", "DEP", "length"),
-    Spec("channel_exit_water_x-section__volume_flow_rate", "RCHRES", "RO", "flow"),
+    Spec("channel_exit_water_x-section__volume_flow_rate", "RCHRES", "ROVOL", "volume_rate"),
+    Spec("channel_exit_water_x-section__step-end_volume_flow_rate", "RCHRES", "RO", "flow"),
     Spec("channel_entrance_water_x-section__volume_flow_rate", "RCHRES", "IVOL", "volume_rate"),
     Spec("channel_water__precipitation_volume_flow_rate", "RCHRES", "PRSUPY", "volume_rate"),
     Spec("channel_water__evaporation_volume_flow_rate", "RCHRES", "VOLEV", "volume_rate"),
+    # PERLND, section PSTEMP: soil temperatures
+    Spec("soil_layer~surface__temperature", "PERLND", "SLTMP", "temperature", section="PSTEMP"),
+    Spec("soil_layer~upper__temperature", "PERLND", "ULTMP", "temperature", section="PSTEMP"),
+    Spec("soil_layer~lower__temperature", "PERLND", "LGTMP", "temperature", section="PSTEMP"),
+    # PERLND, section PWTGAS: outflow temperatures
+    Spec("land~pervious_surface_water~outgoing__temperature", "PERLND", "SOTMP", "temperature", section="PWTGAS"),
+    Spec("soil_interflow_water~outgoing__temperature", "PERLND", "IOTMP", "temperature", section="PWTGAS"),
+    Spec("groundwater_layer~active_water~outgoing__temperature", "PERLND", "AOTMP", "temperature",
+         section="PWTGAS"),
+    # IMPLND, section IWTGAS
+    Spec("land~impervious_surface_water~outgoing__temperature", "IMPLND", "SOTMP", "temperature", section="IWTGAS"),
+    # RCHRES, section HTRCH
+    Spec("channel_water__temperature", "RCHRES", "TW", "temperature", True, section="HTRCH"),
+    Spec("channel_water__thermal_energy", "RCHRES", "RHEAT", "heat", section="HTRCH"),
+    Spec("channel_entrance_water_x-section_heat__energy_flow_rate", "RCHRES", "IHEAT", "heat_rate",
+         section="HTRCH"),
+    Spec("channel_exit_water_x-section_heat__energy_flow_rate", "RCHRES", "ROHEAT", "heat_rate", section="HTRCH"),
+    Spec("channel_water_heat~net__energy_flow_rate", "RCHRES", "HTEXCH", "heat_rate", section="HTRCH"),
+    Spec("channel_water_heat~net__energy_flux", "RCHRES", "QTOTAL", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_radiation~incoming~shortwave__absorbed_energy_flux", "RCHRES", "QSOLAR",
+         "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_radiation~net~longwave__energy_flux", "RCHRES", "QLONGW", "energy_flux",
+         section="HTRCH"),
+    Spec("channel_water_surface_heat~net~latent__energy_flux", "RCHRES", "QEVAP", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_heat~net~sensible__energy_flux", "RCHRES", "QCON", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_heat~precipitation__energy_flux", "RCHRES", "QPREC", "energy_flux",
+         section="HTRCH"),
+    Spec("channel_bottom_water_heat~net~conduction__energy_flux", "RCHRES", "QBED", "energy_flux",
+         section="HTRCH"),
+    # PERLND, section SEDMNT
+    Spec("land~pervious_surface_sediment~detached__mass-per-area_density", "PERLND", "DETS", "areal_mass", True,
+         section="SEDMNT"),
+    Spec("land~pervious_surface_soil__detachment_mass_flux", "PERLND", "DET", "areal_mass_rate", section="SEDMNT"),
+    Spec("land~pervious_surface_sediment~detached__washoff_mass_flux", "PERLND", "WSSD", "areal_mass_rate",
+         section="SEDMNT"),
+    Spec("land~pervious_soil~matrix__scour_mass_flux", "PERLND", "SCRSD", "areal_mass_rate", section="SEDMNT"),
+    # SOSED (WSSD + SCRSD) is left out: HSPF's SEDMNT report overwrites it in the OSV with the printed total over the
+    # print interval, in printed units (HPERSED.FOR, SDPRT: SOSED= PCFLX1(1)+ PCFLX1(2))
+    # IMPLND, section SOLIDS
+    Spec("land~impervious_surface_sediment__mass-per-area_density", "IMPLND", "SLDS", "areal_mass", True,
+         section="SOLIDS"),
+    Spec("land~impervious_sediment~outgoing__mass_flux", "IMPLND", "SOSLD", "areal_mass_rate", section="SOLIDS"),
+    # RCHRES, section SEDTRN: sand, silt and clay are elements 0 to 2 of HSPF's arrays, their total 3
+    *[Spec(f"channel_water_sediment~suspended{c}__mass_concentration", "RCHRES", "SSED", "concentration",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_bottom_sediment{c}__mass", "RCHRES", "RSED", "mass", section="SEDTRN", index=3 + i)
+      for i, c in enumerate(("_sand", "_silt", "_clay"))],
+    Spec("channel_bottom_sediment__mass", "RCHRES", "TSED", "mass", section="SEDTRN", index=1),
+    Spec("channel_bottom_sediment__thickness", "RCHRES", "BEDDEP", "length", section="SEDTRN"),
+    *[Spec(f"channel_entrance_water_x-section_sediment~suspended{c}__mass_flow_rate", "RCHRES", "ISED",
+           "mass_rate", section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_exit_water_x-section_sediment~suspended{c}__mass_flow_rate", "RCHRES", "ROSED", "mass_rate",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_water_sediment~suspended{c}__bed_deposition_mass_flow_rate", "RCHRES", "DEPSCR", "mass_rate",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    # PERLND, section PWTGAS, and IMPLND, section IWTGAS: dissolved gases in outflows
+    *[Spec(f"{flow}_{gas}__mass_concentration", "PERLND", f"{word}{w}", "concentration", section="PWTGAS")
+      for flow, word in (("land~pervious_surface_water~outgoing", "SO"), ("soil_interflow_water~outgoing", "IO"),
+                         ("groundwater_layer~active_water~outgoing", "AO"))
+      for gas, w in (("oxygen~dissolved", "DOX"), ("carbon-dioxide-as-carbon", "CO2"))],
+    *[Spec(f"land~impervious_surface_water~outgoing_{gas}__mass_concentration", "IMPLND", f"SO{w}", "concentration",
+           section="IWTGAS") for gas, w in (("oxygen~dissolved", "DOX"), ("carbon-dioxide-as-carbon", "CO2"))],
+    # RCHRES, section OXRX
+    *[Spec(f"channel_water_{c}__mass_concentration", "RCHRES", w, "concentration", section="OXRX")
+      for c, w in (("oxygen~dissolved", "DOX"), ("biochemical-oxygen-demand", "BOD"))],
+    *[Spec(f"channel_{end}_water_x-section_{c}__mass_flow_rate", "RCHRES", f"{io}{w}", "mass_rate", section="OXRX")
+      for end, io in (("entrance", "I"), ("exit", "RO"))
+      for c, w in (("oxygen~dissolved", "DOX"), ("biochemical-oxygen-demand", "BOD"))],
+    # RCHRES, section NUTRX, dissolved: ammonia, nitrite and phosphate only where TAMFG, NO2FG and PO4FG are on
+    *[Spec(f"channel_water_{c}__mass_concentration", "RCHRES", w, "concentration", section="NUTRX", option=o)
+      for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
+                      ("ammonium-as-nitrogen", "NH4", "TAMFG"), ("ammonia-as-nitrogen~un-ionized", "NH3", "TAMFG"),
+                      ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
+    *[Spec(f"channel_{end}_water_x-section_{c}__mass_flow_rate", "RCHRES", f"{io}{w}", "mass_rate", section="NUTRX",
+           option=o)
+      for end, io in (("entrance", "I"), ("exit", "RO"))
+      for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
+                      ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
 ]
+# A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL) can be set: HSPF builds one time
+# series instruction for each such entry and applies its linear transform A*x + B to every value it reads; setting
+# A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
+BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_rate", True)
+# words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
+TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 3, 4, 5, 16, 135, 155
+TS_INPDAT = 195
+TS_SVOL, TS_SNUM, TS_SMEMN, TS_TVOL, TS_TNUM, TS_TGRPN, TS_TMEMN = 201, 203, 206, 211, 213, 214, 216
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
-         "flow": "m3 s-1"}
-GRIDS = ["PERLND", "IMPLND", "RCHRES"]
-FLUXES = {"depth_rate", "volume_rate", "flow"}  # NaN at time 0, before HSPF has computed a step
+         "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
+         "areal_mass": "kg m-2", "areal_mass_rate": "kg m-2 s-1", "concentration": "kg m-3", "mass": "kg",
+         "mass_rate": "kg s-1"}
+GRIDS = ["PERLND", "IMPLND", "RCHRES"]  # and grid 3, the reach inflows that can be set, if the UCI has any
+# NaN at time 0, before HSPF has computed a step
+FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
 
 
 def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     """SI per HSPF internal unit. HSPF converts a UCI's values to its internal units as it reads them: PERLND and
     IMPLND water is in inches in both unit systems (HPERWAT, HIMPWAT); RCHRES volumes are in ft3, depths in ft and
     flows in ft3/s when UUNITS is 1 (English), m3, m and m3/s when it is 2 (HRCHHYD). Fluxes in the OSV are totals
-    over HSPF's last interval, so a rate divides by the interval."""
+    over HSPF's last interval, so a rate divides by the interval.
+
+    Temperatures are in degrees C in both unit systems: PSTEMP's soil temperatures and PWTGAS's and IWTGAS's outflow
+    temperatures (HPERTMP.FOR "units are deg c", HPERGAS.FOR and HIMPGAS.FOR "deg. c"; each converts to deg F only
+    to print, TFACTA 1.8, TFACTB 32), and HTRCH's water temperature TW (HRCHHTR.FOR, HTPRT: SFACTA, SFACTB). HTRCH
+    keeps heat as temperature times volume, relative to 0 deg C: deg C ft3 (English) or deg C m3 (metric) for the
+    reach's store RHEAT and its inflow, outflow and exchange (HRCHHTR.FOR "kcal.vol/l", HTEXCH = DELTTW*VOL), which
+    HTPRT prints at 112.37 BTU per deg C ft3 or 1000 kcal per deg C m3; and kcal/m2 per interval for the heat
+    balance components QTOTAL to QBED in both unit systems (HTPRT's XFACTA: 0.369 BTU/ft2 per kcal/m2, or 1). The
+    wrapper turns kcal into J at 4186.8 J per kcal, the International Table calorie HSPF's BTU factors match, and
+    deg C m3 into J at 1000 kcal per deg C m3.
+
+    Land sediment is in short tons per acre in both unit systems: PERLND's detached storage DETS and its fluxes
+    (HPERSED.FOR "units are tons/acre", printed at 1.0 tons/ac or 2.241 tonnes/ha) and IMPLND's solids SLDS and
+    SOSLD (HIMPSLD.FOR, the same factors). RCHRES keeps concentrations in mg/l in both systems, and masses as
+    concentration times volume, mg/l ft3 (English) or mg/l m3 (metric): SEDTRN's suspended and bed storage and its
+    inflow, deposition and outflow (HRCHSED.FOR "(mg/l)*ft3 or (mg/l)*m3", printed at 3.121E-08 tons or 1.0E-06
+    tonnes per unit), and its bed depth BEDDEP in ft or m. OXRX's dissolved oxygen and BOD are the same: mg/l, and
+    inflow and outflow in mg/l times volume (HRCHOXR.FOR; printed at 6.2428E-05 lb or 1.0E-03 kg per unit, HRCH.FOR).
+    Dissolved oxygen and carbon dioxide in land outflows are mg/l in both systems (HPERGAS.FOR, HIMPGAS.FOR).
+    NUTRX's dissolved nutrients are as OXRX's (HRCHNUT.FOR, printed by the same factors)."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
+    vol = CFS if english else 1.0
     return {
         "depth": IN,
         "depth_rate": IN * per_s,
         "length": FT if english else 1.0,
-        "volume": CFS if english else 1.0,
-        "volume_rate": (CFS if english else 1.0) * per_s,
-        "flow": CFS if english else 1.0,
+        "volume": vol,
+        "volume_rate": vol * per_s,
+        "flow": vol,
+        "temperature": 1.0,
+        "heat": RHO_C * vol,
+        "heat_rate": RHO_C * vol * per_s,
+        "energy_flux": KCAL * per_s,
+        "areal_mass": TON_AC,
+        "areal_mass_rate": TON_AC * per_s,
+        "concentration": 1.0e-3,
+        "mass": 1.0e-3 * vol,
+        "mass_rate": 1.0e-3 * vol * per_s,
     }[kind]
+
+
+def _word(spec: Spec, info: dict) -> int:
+    """The OSV word (1-based) of a variable: its name's word in HSPF's include file, plus its element of an array."""
+    if spec.index >= info["words"] // (2 if info["type"] == "DOUBLE PRECISION" else 1):
+        raise IndexError(f"{spec.word}({spec.index + 1}) is past the array's end")
+    return info["word"] + spec.index * (2 if info["type"] == "DOUBLE PRECISION" else 1)
+
+
+def _si(raw: np.ndarray, factor: float) -> float:
+    """HSPF's words (summed, for a layered store) in SI; NaN for HSPF's undefined value, -1.0E30, which it gives an
+    outflow temperature or concentration over an interval with no outflow (HPERGAS.FOR, HIMPGAS.FOR)."""
+    if (raw <= UNDEF).any():
+        return np.nan
+    return float(raw.sum()) * factor
 
 
 def _osvmap(hspf: Path) -> dict:
@@ -173,6 +325,96 @@ def read_uci(path: Path) -> dict:
             "outside": outside, "indelt": [int(x[1]) * 60 + int(x[2]) for x in indelt if x]}
 
 
+@dataclass(frozen=True)
+class Boundary:
+    """A reach inflow the UCI reads from a WDM file: one EXT SOURCES entry into ``RCHRES n INFLOW IVOL``, one point
+    of the inflow grid."""
+
+    reach: Operation
+    key: int  # HSPF's time series instruction for the entry
+    volume: str  # WDM1 to WDM4
+    dataset: int
+    member: str
+    original: tuple[int, int, int]  # the instruction's LTRNFG, A and B words as HSPF built them
+
+
+def _text(words: np.ndarray, first: int, n: int = 2) -> str:
+    """Characters HSPF keeps in instruction words first, first + 1, ... (A4 and A2, as in UPDMFT)."""
+    return words[first - 1 : first - 1 + n].astype("<i4").tobytes().decode("latin-1")[: 4 * n - 2].strip()
+
+
+def find_boundaries(engine: Engine) -> list[Boundary]:
+    """Every EXT SOURCES entry from a WDM file into a reach's INFLOW IVOL, in HSPF's order. HSPF's own special
+    actions find an entry's instruction the same way (UPDMFT): by its source and target names."""
+    found = []
+    for index, op in enumerate(engine.operations, start=1):  # an instruction names its target by this index
+        if op.optype != "RCHRES" or op.tsgkst <= 0:
+            continue
+        for key in range(op.tsgkst, op.tsgknd + 1):
+            w = engine.instruction(key)
+            volcod = int(w[TS_VOLCOD - 1])
+            if (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
+                    and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) == "INFLOW"
+                    and _text(w, TS_TMEMN) == "IVOL" and (volcod == 3 or volcod < 0)):
+                found.append(Boundary(op, key, _text(w, TS_SVOL), int(w[TS_SNUM - 1]), _text(w, TS_SMEMN),
+                                      (int(w[TS_LTRNFG - 1]), int(w[TS_A - 1]), int(w[TS_B - 1]))))
+    return found
+
+
+def ihm_split_by_windows(engine: Engine, osv: dict, state: dict, step_s: float, start: datetime) -> list[int]:
+    """PERLNDs whose IHM lower-zone ET (PWAT-PARM1 VLE 2 or 3) these windows would change: [] if none.
+
+    ETLZON keeps the day's lower-zone ratio (LZRAT) in a saved local, outside the OSV; every PERLND sets it at its
+    first interval of the day and those with VLE 2 or 3 use it in the day's later intervals. In an inspan that holds
+    the whole day each PERLND runs the day in turn and sees its own; a window that ends inside a day lets a later
+    PERLND's ratio through to an earlier one's later intervals (docs/upstream-issue-etlzon-lzrat.md). The last
+    PERLND to run is never affected."""
+    if step_s % 86400 == 0 and start.hour == 0 and start.minute == 0:
+        return []  # every window ends at midnight
+    words = osv["PERLND"]
+    pwat, vle = words["PWATFG"]["word"], words["VLEFG"]["word"]
+    perlnds = [op for op in engine.operations if op.optype == "PERLND" and state[op][pwat - 1] == 1]
+    return [op.optno for op in perlnds[:-1] if state[op][vle - 1] >= 2]
+
+
+class HspfWarning(UserWarning):
+    """A run HSPF itself treats differently when it is stepped."""
+
+
+def _when(d) -> datetime:
+    y, mo, day, h, mi, s = (int(x) for x in d)
+    return datetime(y, mo, day) + timedelta(hours=h, minutes=mi, seconds=s)
+
+
+def first_wdm_read_misplaced(engine: Engine) -> tuple[str, int] | None:
+    """The WDM file and dataset of the run's first WDM read, if HSPF's WDM library places that read's values early.
+
+    HSPF reads each input from one step before START. When a read starts before its dataset's data and the dataset's
+    step is longer than the run's, the WDM library's WTGTVL spreads the dataset's first value over the run's steps
+    from a position it takes from a date it keeps between reads. The run's first read has no earlier read to keep it
+    from, so the first value fills one step, not all of its own, and every later value of that read comes back early
+    (docs/upstream-issue-wtgtvl-first-read.md). HSPF reads in calls of up to 500 values: unbroken, the first 500 are
+    early; stepped, the first window's, so the two runs differ. The first read is the first instruction, in run
+    order, that reads a WDM file; its dataset's start is asked of the WDM library at the first pause without reading
+    any values (reading them would change what HSPF's own first read gets)."""
+    for op in engine.operations:
+        for key in range(op.tsgkst, op.tsgknd + 1) if op.tsgkst > 0 else ():
+            w = engine.instruction(key)
+            volcod = int(w[TS_VOLCOD - 1])
+            if -4 <= volcod < 0:
+                if int(w[TS_DELTAT - 1]) <= engine.delt:
+                    return None
+                ret, start = engine.wdm_start(key)
+                if ret == 0 and _when(start) > _when(w[TS_INPDAT - 1:TS_INPDAT + 5]):
+                    return f"WDM{-volcod}", int(w[TS_FILE - 1])
+                return None
+    return None
+
+
+def _f4_bits(x: float) -> int:
+    return int(np.array([x], "<f4").view("<i4")[0])
+
+
 def _abandon(engine: Engine, run_dir: Path) -> None:
     """For an HspfBmi garbage-collected without finalize(): stop its HSPF and free its run folder."""
     engine.kill()
@@ -195,8 +437,12 @@ class HspfBmi(Bmi):
     Time is seconds since the UCI's START. Each ``update()`` lets HSPF run ``time_step`` seconds (HSPF's inspan is
     capped there) and stops it at the window's end. Grid 0 is the ingroup's PERLND segments, grid 1 its IMPLND
     segments, grid 2 its RCHRES reaches, each in the order HSPF runs them; ``object_ids(grid)`` gives their numbers.
-    States are values at the pause; fluxes are means over HSPF's last time step before it, except a reach's outflow,
-    HSPF's RO, the rate at that step's end. Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
+    Grid 3, if the UCI has any, is the reach inflows it reads from a WDM file, one point per EXT SOURCES entry
+    (``object_ids`` gives each one's reach, ``boundaries()`` its dataset): ``boundary_water__volume_flow_rate`` is
+    NaN while an entry gives its dataset's values, and a value set holds from the next update until set again (NaN
+    gives the dataset back).
+    States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
+    that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
     UUNITS).
     """
 
@@ -205,6 +451,7 @@ class HspfBmi(Bmi):
         self._vars: dict[str, _Var] = {}
         self._grids: list[list[Operation]] = []
         self._pending: dict[str, np.ndarray] = {}
+        self._boundaries: list[Boundary] = []
         self._stale, self._eager = False, False
 
     # ---- setup
@@ -251,9 +498,23 @@ class HspfBmi(Bmi):
                 raise HspfError(f"HSPF reports a {engine.delt}-minute step; the UCI says {indelt}")
             if engine.pause.time != self._start:
                 raise HspfError(f"HSPF's first pause is at {engine.pause.time}, not START {self._start}")
+            split = ihm_split_by_windows(engine, self._osv, engine.dump(), self._step, self._start)
+            if split:
+                raise ValueError(f"PERLND {', '.join(map(str, split))} use HSPF's IHM lower-zone ET (VLE 2 or 3), "
+                                 "whose daily ratio HSPF keeps outside each segment's state: windows that end inside "
+                                 "a day would let another PERLND's ratio reach them "
+                                 "(docs/upstream-issue-etlzon-lzrat.md). Use a time_step of whole days, with START "
+                                 "at midnight")
+            first = first_wdm_read_misplaced(engine)
         except BaseException:
             engine.kill()
             raise
+        if first:
+            warnings.warn(f"{uci.name}: the run's first WDM read, {first[0]} dataset {first[1]}, starts before the "
+                          "dataset's data and has a longer step than the run's. HSPF's WDM library places that "
+                          "read's values early (docs/upstream-issue-wtgtvl-first-read.md): unbroken, its first 500; "
+                          "stepped, the first window's, so this run differs from HSPF's unbroken run. Start the run "
+                          "a step later, or extend the dataset back a step", HspfWarning, stacklevel=2)
         self._engine = engine
         _IN_USE.add(run_dir)
         # an instance dropped without finalize() stops its HSPF and frees its folder
@@ -298,10 +559,27 @@ class HspfBmi(Bmi):
                 continue
             words = self._osv[spec.optype]
             uu = words["UUNITS"]["word"]
-            flag = words[FLAGS[spec.optype]]["word"]
+            flags = [words[FLAGS[spec.flag_section]]["word"]] + ([words[spec.option]["word"]] if spec.option else [])
             factor = np.array([_factor(spec.kind, int(state[op][uu - 1]), self._engine.delt) for op in members])
-            active = np.array([state[op][flag - 1] == 1 for op in members])
+            # a section is on when its flag is above 0, as HSPF tests OXFG and NUTFG, which are 2 for their low-water
+            # option (HRCH.FOR, HRCHOXR.FOR); an option flag sits inside its section's part of the OSV, so it is read
+            # only if the section is on
+            active = np.array([all(f <= len(state[op]) and state[op][f - 1] > 0 for f in flags) for op in members])
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active)
+        self._boundaries = find_boundaries(self._engine)
+        if self._boundaries:
+            reaches = [b.reach for b in self._boundaries]
+            uu = self._osv["RCHRES"]["UUNITS"]["word"]
+            factor = np.array([_factor("volume_rate", int(state[op][uu - 1]), self._engine.delt) for op in reaches])
+            self._grids.append(reaches)
+            self._vars[BOUNDARY.name] = _Var(BOUNDARY, len(self._grids) - 1, np.full(len(reaches), np.nan), reaches,
+                                             factor, np.ones(len(reaches), bool))
+
+    def boundaries(self) -> list[dict]:
+        """The reach inflows that can be set (grid 3), in the order of their values: each one's reach and the WDM
+        dataset its EXT SOURCES entry reads."""
+        return [{"reach": b.reach.optno, "volume": b.volume, "dataset": b.dataset, "member": b.member}
+                for b in self._boundaries]
 
     def _fresh(self) -> None:
         """Read HSPF's state if it has run since the last read. Reading is put off until a value is asked for, so
@@ -316,17 +594,18 @@ class HspfBmi(Bmi):
         state = self._engine.dump()
         at_start = self._engine.pause.time == self._start
         for var in self._vars.values():
+            if var.spec is BOUNDARY:  # set by the caller; not in the OSV
+                continue
             info = self._osv[var.spec.optype][var.spec.word]
-            w = info["word"] - 1
+            w = _word(var.spec, info) - 1
             for i, op in enumerate(var.ops):
                 words = state[op]
                 if not var.active[i] or (at_start and var.spec.kind in FLUXES):
                     var.value[i] = np.nan
                 elif info["type"] == "DOUBLE PRECISION":
-                    var.value[i] = words[w : w + 2].view("<f8")[0] * var.factor[i]
+                    var.value[i] = _si(words[w : w + 2].view("<f8"), var.factor[i])
                 else:
-                    raw = words[w : w + var.spec.layers].view("<f4").astype(np.float64)
-                    var.value[i] = raw.sum() * var.factor[i]
+                    var.value[i] = _si(words[w : w + var.spec.layers].view("<f4").astype(np.float64), var.factor[i])
 
     def _write(self) -> None:
         """Set values into HSPF's OSV before it goes on. Only values that changed since the pause are written, so
@@ -335,19 +614,36 @@ class HspfBmi(Bmi):
             self._fresh()
         for name, new in self._pending.items():
             var = self._vars[name]
+            if var.spec is BOUNDARY:
+                self._write_boundaries(var, new)
+                continue
             info = self._osv[var.spec.optype][var.spec.word]
             for i, op in enumerate(var.ops):
                 if not np.isfinite(new[i]) or new[i] == var.value[i]:
                     continue
                 native = new[i] / var.factor[i]
+                w = _word(var.spec, info)
                 if info["type"] == "DOUBLE PRECISION":
                     lo, hi = np.array([native], "<f8").view("<i4")
-                    words = [(info["word"], int(lo)), (info["word"] + 1, int(hi))]
+                    words = [(w, int(lo)), (w + 1, int(hi))]
                 else:
-                    words = [(info["word"], int(np.array([native], "<f4").view("<i4")[0]))]
+                    words = [(w, int(np.array([native], "<f4").view("<i4")[0]))]
                 for word, bits in words:
                     self._engine.set_word(*op.address(word), bits)
         self._pending.clear()
+
+    def _write_boundaries(self, var: _Var, new: np.ndarray) -> None:
+        """Set reach inflows into their time series instructions, which HSPF reads again at the next inspan: A = 0
+        and B = the inflow in HSPF's units per interval, with the transform switched on (LTRNFG), or the words HSPF
+        built, for NaN."""
+        for i, b in enumerate(self._boundaries):
+            old, v = var.value[i], new[i]
+            if old == v or (np.isnan(old) and np.isnan(v)):
+                continue
+            words = b.original if np.isnan(v) else (1, _f4_bits(0.0), _f4_bits(v / var.factor[i]))
+            for word, bits in zip((TS_LTRNFG, TS_A, TS_B), words):
+                self._engine.set_instruction_word(b.key, word, bits)
+            var.value[i] = v
 
     # ---- running
 
@@ -482,7 +778,10 @@ class HspfBmi(Bmi):
             raise ValueError(f"{name} is an output only")
         inds = np.asarray(inds, dtype=int)
         src = np.broadcast_to(np.asarray(src, dtype=float), inds.shape)
-        off = [var.ops[i].optno for i, a in zip(inds, var.active[inds]) if not a]
+        if var.spec is BOUNDARY and np.any(src < 0):
+            raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach")
+        # NaN, the value read there, is accepted where the section is off, and writes nothing
+        off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")
         self._fresh()

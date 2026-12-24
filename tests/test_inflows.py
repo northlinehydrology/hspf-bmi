@@ -1,0 +1,143 @@
+"""Reach inflows the UCI reads from a WDM file, set through the BMI.
+
+BOUND10 (tests/conftest.py) is TEST10 with two EXT SOURCES entries added into reach inflows, each with a factor of 0,
+so as built they add nothing: WDM 39 (hourly) into reach 1, which HSPF moves from its one read of the dataset
+(MOVROW), and WDM 140 (daily, divided over the hours) into reach 4, which HSPF reads on its own (GETWDM). It runs
+hourly beside TEST10, so the difference between the two models' reach inflows (HSPF's IVOL, the inflow HYDR adds to
+the reach) is what was set. BOUND10B has one entry into reach 5 whose factor cancels HSPF's unit conversion (1/43560,
+ac-ft to ft3), so HSPF builds it with its transform off.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from conftest import BOUND10_ENTRIES, with_entries
+from hspf_bmi import HspfBmi
+from hspf_bmi.bmi import BOUNDARY
+
+# A = 43560 x 2.2957E-05 is within HSPF's 1E-5 of 1, so HSPF reads the dataset as it is (LTRNFG 0)
+ENTRY5 = "WDM    140 CLND     ENGL    2.2957E-05DIV  RCHRES   5     INFLOW IVOL\n"
+Q = BOUNDARY.name
+IVOL = "channel_entrance_water_x-section__volume_flow_rate"
+
+
+def start(config, tmp_path, name: str, entries: str) -> HspfBmi:
+    """TEST10 with ``entries`` added to its EXT SOURCES, as ``name``.UCI, stepped hourly."""
+    config()  # the model folder
+    uci = with_entries(tmp_path / "model", name, entries)
+    m = HspfBmi()
+    m.initialize(str(config(uci=uci.as_posix(), time_step=3600)))
+    return m
+
+
+def start_test10(config) -> HspfBmi:
+    m = HspfBmi()
+    m.initialize(str(config(time_step=3600)))
+    return m
+
+
+@pytest.fixture
+def pair(config, tmp_path):
+    """BOUND10 and TEST10, each stepped hourly."""
+    bound = start(config, tmp_path, "BOUND10", BOUND10_ENTRIES)
+    test = start_test10(config)
+    yield bound, test
+    bound.finalize()
+    test.finalize()
+
+
+def values(m: HspfBmi, name: str) -> np.ndarray:
+    return m.get_value(name, np.empty(m.get_grid_size(m.get_var_grid(name))))
+
+
+def test_inflows_are_found(pair):
+    bound, test = pair
+    assert bound.boundaries() == [{"reach": 1, "volume": "WDM1", "dataset": 39, "member": "PREC"},
+                                  {"reach": 4, "volume": "WDM1", "dataset": 140, "member": "CLND"}]
+    grid = bound.get_var_grid(Q)
+    assert grid == 3 and bound.object_ids(grid) == [1, 4] and bound.get_grid_size(grid) == 2
+    assert Q in bound.get_input_var_names() and Q in bound.get_output_var_names()
+    assert bound.get_var_units(Q) == "m3 s-1"
+    assert np.isnan(values(bound, Q)).all()  # each entry gives its dataset's values
+    assert Q not in test.get_output_var_names()  # TEST10 reads no reach inflow from a WDM file
+    with pytest.raises(KeyError):
+        test.get_grid_size(3)
+
+
+def test_entries_left_alone_change_nothing(pair):
+    bound, test = pair
+    for _ in range(48):
+        bound.update()
+        test.update()
+        for name in test.get_output_var_names():
+            np.testing.assert_array_equal(values(bound, name), values(test, name), err_msg=name)
+
+
+def test_inflow_set_is_what_hspf_adds_to_the_reach(pair):
+    bound, test = pair
+    reaches = test.object_ids(test.get_var_grid(IVOL))
+    r1, r4 = reaches.index(1), reaches.index(4)
+    upstream = [reaches.index(n) for n in (1, 2, 3)]  # of reach 4; reach 1 flows to 2 and 3, both to 4
+
+    def step() -> np.ndarray:
+        bound.update()
+        test.update()
+        return values(bound, IVOL), values(test, IVOL)
+
+    def close(b: float, t: float, q: float) -> bool:
+        # IVOL is single precision in HSPF, and so is the inflow it adds
+        return abs((b - t) - q) <= 2**-22 * max(abs(b), q) + 2**-23 * q
+
+    for _ in range(24):
+        step()
+    bound.set_value(Q, np.array([np.nan, 0.75]))  # reach 4, from its own read of the daily dataset
+    for _ in range(12):
+        b, t = step()
+        assert close(b[r4], t[r4], 0.75)
+        np.testing.assert_array_equal(b[upstream], t[upstream])
+    bound.set_value(Q, np.array([np.nan, np.nan]))  # the dataset back: nothing upstream of reach 4 has changed
+    for _ in range(12):
+        b, t = step()
+        assert b[r4] == t[r4]
+    bound.set_value(Q, np.array([2.5, np.nan]))  # reach 1, moved from the shared read of the hourly dataset
+    np.testing.assert_array_equal(values(bound, Q), [2.5, np.nan])
+    for _ in range(24):
+        b, t = step()
+        assert close(b[r1], t[r1], 2.5)
+
+
+def test_negative_inflow_is_refused(pair):
+    bound, _ = pair
+    with pytest.raises(ValueError, match="negative"):
+        bound.set_value(Q, np.array([-1.0, 0.0]))
+    bound.set_value(Q, np.array([0.0, np.nan]))
+    bound.update()
+    np.testing.assert_array_equal(values(bound, Q), [0.0, np.nan])
+
+
+def test_entry_without_a_transform(config, tmp_path):
+    # the wrapper switches HSPF's transform on to set the inflow, and back off for NaN
+    bound = start(config, tmp_path, "BOUND10B", ENTRY5)
+    alone = start(config, tmp_path, "BOUND10B", ENTRY5)
+    test = start_test10(config)
+    r5 = test.object_ids(test.get_var_grid(IVOL)).index(5)
+    try:
+        for _ in range(24):
+            for m in (bound, alone, test):
+                m.update()
+        bound.set_value(Q, np.array([0.4]))
+        for _ in range(12):
+            for m in (bound, alone, test):
+                m.update()
+            b, t = values(bound, IVOL)[r5], values(test, IVOL)[r5]
+            assert abs((b - t) - 0.4) <= 2**-22 * max(abs(b), 0.4) + 2**-23 * 0.4  # the set inflow, not the dataset
+        bound.set_value(Q, np.array([np.nan]))
+        for _ in range(12):
+            for m in (bound, alone, test):
+                m.update()
+            assert values(bound, IVOL)[r5] == values(alone, IVOL)[r5]  # the dataset's values again
+    finally:
+        for m in (bound, alone, test):
+            m.finalize()
