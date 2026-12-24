@@ -83,7 +83,7 @@ EXPECTED: dict[str, dict[str, dict[str, str]]] = {
     "LATE09": _same({"test09.out": R}),
     "TEST10": _same({"test10.ech": R, "test10.out": R}),
     "LATE10": _same({"test10.ech": R, "test10.out": R}),
-    "WOUT10": {"step0": {"TEST.WDM": S}, **_same({"TEST.WDM": S, "test10.ech": R, "test10.out": R})},
+    "WOUT10": {"step0": {"test.wdm": S}, **_same({"test.wdm": S, "test10.ech": R, "test10.out": R})},
     "TEST11": {"daily": {"test11.d67": D, "test11.eng": D, "test11.met": D, "test11.p96": D},
                "hourly": {"test11.eng": D, "test11.met": D, "test11.p96": D}},
     "LATE11": _same({"test11.eng": R, "test11.met": R}),

@@ -102,8 +102,11 @@ def prepare(base: Path, msg: Path, stock: Path, work: Path, tests: list[str]) ->
         shutil.rmtree(state)
     state.mkdir(parents=True)
     for f in base.iterdir():
-        if f.suffix.upper() in (".UCI", ".WDM", ".DSS") or re.match(r"TEST\d\dDT\.", f.name, re.I):
+        # data files under the lower-case names the UCIs use (tests/conftest.py, base_inputs)
+        if f.suffix.upper() == ".UCI":
             shutil.copy2(f, state / f.name)
+        elif f.suffix.upper() in (".WDM", ".DSS") or re.match(r"TEST\d\dDT\.", f.name, re.I):
+            shutil.copy2(f, state / f.name.lower())
     shutil.copy2(msg, state / "hspfmsg.wdm")
     pre = {}
     last = max(SEQUENCE.index(t) for t in tests)

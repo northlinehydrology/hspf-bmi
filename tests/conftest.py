@@ -41,12 +41,18 @@ def need_build() -> None:
 
 
 def base_inputs(dest: Path) -> Path:
-    """RESPEC's standard test inputs, with HSPF's message file, copied to dest."""
+    """RESPEC's standard test inputs, with HSPF's message file, copied to dest.
+
+    The UCIs name their data files in lower case (test.wdm) and the files are in upper case (TEST.WDM): written on
+    Windows, which ignores case. So the data files are copied under the UCIs' names, for filesystems that keep case.
+    """
     base = next((BUILD / "src").glob("FORTRAN-*")) / "test" / "hspf" / "standard" / "Base"
     dest.mkdir(parents=True)
     for f in base.iterdir():
-        if f.suffix.upper() in (".UCI", ".WDM", ".DSS") or re.match(r"TEST\d\dDT\.", f.name, re.I):
+        if f.suffix.upper() == ".UCI":
             shutil.copy2(f, dest / f.name)
+        elif f.suffix.upper() in (".WDM", ".DSS") or re.match(r"TEST\d\dDT\.", f.name, re.I):
+            shutil.copy2(f, dest / f.name.lower())
     shutil.copy2(BUILD / "hspfmsg.wdm", dest / "hspfmsg.wdm")
     return dest
 
