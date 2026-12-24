@@ -83,11 +83,15 @@ time_step = 86400
 
 The wrapper exposes the model as built: it adds no operations, connections or time series and changes no tables.
 
-- **Variables** are the water states and fluxes of the ingroup's operations, in SI: PERLND stores (canopy, surface,
+- **Variables** are the states and fluxes of the ingroup's operations, in SI. Water: PERLND stores (canopy, surface,
   upper zone, interflow, lower zone, active groundwater) and fluxes (moisture supply, surface runoff, interflow,
   groundwater outflow, total outflow, deep percolation, potential and actual ET); IMPLND stores and fluxes; RCHRES
-  volume, depth, outflow, inflow, precipitation and evaporation. Stores can be set; fluxes are outputs, each a mean
-  over HSPF's last time step (a reach's outflow rate at the step's end has a name of its own).
+  volume, depth, outflow, inflow, precipitation and evaporation. Water quality: soil and outflow temperatures
+  (PSTEMP, PWTGAS, IWTGAS) and a reach's water temperature and heat balance (HTRCH); land sediment (SEDMNT, SOLIDS)
+  and a reach's sand, silt and clay (SEDTRN); dissolved oxygen and carbon dioxide in land outflows, and a reach's
+  dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores, a reach's water temperature and land
+  sediment storage can be set; fluxes are outputs, each a mean over HSPF's last time step (a reach's outflow rate at
+  the step's end has a name of its own).
 - **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`) can be set, so another
   model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the inflow set from
   the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
@@ -138,6 +142,9 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
 - HSPF's internal units convert to SI exactly;
 - a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads
   the entry's dataset; NaN gives the dataset back, and entries left alone change nothing, bit for bit;
+- every water quality variable equals what HSPF printed for it (`tests/test_quality.py`, TEST07 and TEST10 stepped
+  hourly): states at each month's and the year's end, and fluxes summed over each month and the year, to half a unit
+  of the last printed digit;
 - a value set reaches HSPF's state bit for bit in HSPF's own type (REAL, and RCHRES's DOUBLE PRECISION volume), and
   HSPF computes from it;
 - writing every store back at every pause leaves TEST10's results unchanged, and the same test fails when one store

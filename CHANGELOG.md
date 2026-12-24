@@ -23,6 +23,22 @@
   that names it, and the examples.
 - `examples/daily.py`: TEST10 a day at a time, with water put into a lower zone on one day.
 - The three HSPF defects found in the feasibility work, as draft issues for RESPEC in `docs/`.
+- Water quality variables, 74 of them, each checked against what HSPF printed for TEST07 or TEST10
+  (`tests/test_quality.py`):
+  - PERLND soil temperatures (PSTEMP) and outflow temperatures and dissolved oxygen and carbon dioxide (PWTGAS);
+    IMPLND outflow temperature, dissolved oxygen and carbon dioxide (IWTGAS);
+  - each reach's water temperature, stored heat, heat inflow, outflow and exchange, and heat balance components
+    (HTRCH), in degC, J, W and W m-2;
+  - PERLND detached sediment storage, detachment, washoff and scour (SEDMNT); IMPLND solids storage and washoff
+    (SOLIDS); each reach's suspended sand, silt, clay and total, bed storage, bed depth, and inflow, outflow and
+    deposition (SEDTRN), in kg m-2, kg m-3, kg and m;
+  - each reach's dissolved oxygen and BOD and their inflow and outflow (OXRX), and its dissolved nitrate, ammonia,
+    nitrite and orthophosphate and their inflow and outflow (NUTRX), in kg m-3 and kg s-1.
+- A reach's water temperature and PERLND and IMPLND sediment storage can be set.
+- HSPF's undefined value (-1.0E30) is read as NaN.
+- A section is on when its flag is above 0: OXFG and NUTFG of 2 (HSPF's low-water option) gave NaN before.
+- NaN set where a variable's section is off is accepted and writes nothing, so setting back what `get_value` gave
+  works in every model.
 
 ## 0.1.1 (2026-12-24)
 

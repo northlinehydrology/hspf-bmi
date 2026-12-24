@@ -36,6 +36,10 @@ _IN_USE: set[Path] = set()
 IN = 0.0254  # m per inch
 FT = 0.3048
 CFS = FT**3  # m3 per ft3
+TON_AC = 907.18474 / 4046.8564224  # kg m-2 per short ton per acre
+KCAL = 4186.8  # J per kcal (International Table calorie, which HSPF's BTU print factors match)
+RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m3 (HRCHHTR.FOR, HTPRT)
+UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
 
 
 @dataclass(frozen=True)
@@ -45,13 +49,24 @@ class Spec:
     name: str
     optype: str
     word: str  # the variable's name in HSPF's include file (tools/osvmap.py)
-    kind: str  # states: "depth", "volume", "length"; fluxes: "depth_rate", "volume_rate", "flow"
+    kind: str  # its internal unit, for _factor and UNITS
     settable: bool = False
     layers: int = 1  # words summed (PERLND's canopy has five layers)
+    section: str = ""  # the HSPF section the word belongs to (FLAGS); blank is the operation type's water section
+    index: int = 0  # the element of an array word, from 0 (RCHRES SSED: sand 0, silt 1, clay 2, total 3)
+    option: str = ""  # a flag within the section that must also be on (NUTRX's TAMFG, NO2FG and PO4FG)
+
+    @property
+    def flag_section(self) -> str:
+        return self.section or WATER[self.optype]
 
 
-# Section flags: a variable is NaN, and cannot be set, where its section is off in the ACTIVITY table
-FLAGS = {"PERLND": "PWATFG", "IMPLND": "IWATFG", "RCHRES": "HYDRFG"}
+# Section flags: a variable is NaN, and cannot be set, where its section is off in the ACTIVITY table (or its
+# option flag is off)
+WATER = {"PERLND": "PWATER", "IMPLND": "IWATER", "RCHRES": "HYDR"}
+FLAGS = {"PWATER": "PWATFG", "PSTEMP": "PSTFG", "PWTGAS": "PWGFG", "SEDMNT": "SEDFG",
+         "IWATER": "IWATFG", "IWTGAS": "IWGFG", "SOLIDS": "SLDFG",
+         "HYDR": "HYDRFG", "HTRCH": "HTFG", "SEDTRN": "SEDFG", "OXRX": "OXFG", "NUTRX": "NUTFG"}
 
 SPECS = [
     # PERLND, section PWATER
@@ -84,6 +99,84 @@ SPECS = [
     Spec("channel_entrance_water_x-section__volume_flow_rate", "RCHRES", "IVOL", "volume_rate"),
     Spec("channel_water__precipitation_volume_flow_rate", "RCHRES", "PRSUPY", "volume_rate"),
     Spec("channel_water__evaporation_volume_flow_rate", "RCHRES", "VOLEV", "volume_rate"),
+    # PERLND, section PSTEMP: soil temperatures
+    Spec("soil_layer~surface__temperature", "PERLND", "SLTMP", "temperature", section="PSTEMP"),
+    Spec("soil_layer~upper__temperature", "PERLND", "ULTMP", "temperature", section="PSTEMP"),
+    Spec("soil_layer~lower__temperature", "PERLND", "LGTMP", "temperature", section="PSTEMP"),
+    # PERLND, section PWTGAS: outflow temperatures
+    Spec("land~pervious_surface_water~outgoing__temperature", "PERLND", "SOTMP", "temperature", section="PWTGAS"),
+    Spec("soil_interflow_water~outgoing__temperature", "PERLND", "IOTMP", "temperature", section="PWTGAS"),
+    Spec("groundwater_layer~active_water~outgoing__temperature", "PERLND", "AOTMP", "temperature",
+         section="PWTGAS"),
+    # IMPLND, section IWTGAS
+    Spec("land~impervious_surface_water~outgoing__temperature", "IMPLND", "SOTMP", "temperature", section="IWTGAS"),
+    # RCHRES, section HTRCH
+    Spec("channel_water__temperature", "RCHRES", "TW", "temperature", True, section="HTRCH"),
+    Spec("channel_water__thermal_energy", "RCHRES", "RHEAT", "heat", section="HTRCH"),
+    Spec("channel_entrance_water_x-section_heat__energy_flow_rate", "RCHRES", "IHEAT", "heat_rate",
+         section="HTRCH"),
+    Spec("channel_exit_water_x-section_heat__energy_flow_rate", "RCHRES", "ROHEAT", "heat_rate", section="HTRCH"),
+    Spec("channel_water_heat~net__energy_flow_rate", "RCHRES", "HTEXCH", "heat_rate", section="HTRCH"),
+    Spec("channel_water_heat~net__energy_flux", "RCHRES", "QTOTAL", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_radiation~incoming~shortwave__absorbed_energy_flux", "RCHRES", "QSOLAR",
+         "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_radiation~net~longwave__energy_flux", "RCHRES", "QLONGW", "energy_flux",
+         section="HTRCH"),
+    Spec("channel_water_surface_heat~net~latent__energy_flux", "RCHRES", "QEVAP", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_heat~net~sensible__energy_flux", "RCHRES", "QCON", "energy_flux", section="HTRCH"),
+    Spec("channel_water_surface_heat~precipitation__energy_flux", "RCHRES", "QPREC", "energy_flux",
+         section="HTRCH"),
+    Spec("channel_bottom_water_heat~net~conduction__energy_flux", "RCHRES", "QBED", "energy_flux",
+         section="HTRCH"),
+    # PERLND, section SEDMNT
+    Spec("land~pervious_surface_sediment~detached__mass-per-area_density", "PERLND", "DETS", "areal_mass", True,
+         section="SEDMNT"),
+    Spec("land~pervious_surface_soil__detachment_mass_flux", "PERLND", "DET", "areal_mass_rate", section="SEDMNT"),
+    Spec("land~pervious_surface_sediment~detached__washoff_mass_flux", "PERLND", "WSSD", "areal_mass_rate",
+         section="SEDMNT"),
+    Spec("land~pervious_soil~matrix__scour_mass_flux", "PERLND", "SCRSD", "areal_mass_rate", section="SEDMNT"),
+    # SOSED (WSSD + SCRSD) is left out: HSPF's SEDMNT report overwrites it in the OSV with the printed total over the
+    # print interval, in printed units (HPERSED.FOR, SDPRT: SOSED= PCFLX1(1)+ PCFLX1(2))
+    # IMPLND, section SOLIDS
+    Spec("land~impervious_surface_sediment__mass-per-area_density", "IMPLND", "SLDS", "areal_mass", True,
+         section="SOLIDS"),
+    Spec("land~impervious_sediment~outgoing__mass_flux", "IMPLND", "SOSLD", "areal_mass_rate", section="SOLIDS"),
+    # RCHRES, section SEDTRN: sand, silt and clay are elements 0 to 2 of HSPF's arrays, their total 3
+    *[Spec(f"channel_water_sediment~suspended{c}__mass_concentration", "RCHRES", "SSED", "concentration",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_bottom_sediment{c}__mass", "RCHRES", "RSED", "mass", section="SEDTRN", index=3 + i)
+      for i, c in enumerate(("_sand", "_silt", "_clay"))],
+    Spec("channel_bottom_sediment__mass", "RCHRES", "TSED", "mass", section="SEDTRN", index=1),
+    Spec("channel_bottom_sediment__thickness", "RCHRES", "BEDDEP", "length", section="SEDTRN"),
+    *[Spec(f"channel_entrance_water_x-section_sediment~suspended{c}__mass_flow_rate", "RCHRES", "ISED",
+           "mass_rate", section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_exit_water_x-section_sediment~suspended{c}__mass_flow_rate", "RCHRES", "ROSED", "mass_rate",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    *[Spec(f"channel_water_sediment~suspended{c}__bed_deposition_mass_flow_rate", "RCHRES", "DEPSCR", "mass_rate",
+           section="SEDTRN", index=i) for i, c in enumerate(("_sand", "_silt", "_clay", ""))],
+    # PERLND, section PWTGAS, and IMPLND, section IWTGAS: dissolved gases in outflows
+    *[Spec(f"{flow}_{gas}__mass_concentration", "PERLND", f"{word}{w}", "concentration", section="PWTGAS")
+      for flow, word in (("land~pervious_surface_water~outgoing", "SO"), ("soil_interflow_water~outgoing", "IO"),
+                         ("groundwater_layer~active_water~outgoing", "AO"))
+      for gas, w in (("oxygen~dissolved", "DOX"), ("carbon-dioxide-as-carbon", "CO2"))],
+    *[Spec(f"land~impervious_surface_water~outgoing_{gas}__mass_concentration", "IMPLND", f"SO{w}", "concentration",
+           section="IWTGAS") for gas, w in (("oxygen~dissolved", "DOX"), ("carbon-dioxide-as-carbon", "CO2"))],
+    # RCHRES, section OXRX
+    *[Spec(f"channel_water_{c}__mass_concentration", "RCHRES", w, "concentration", section="OXRX")
+      for c, w in (("oxygen~dissolved", "DOX"), ("biochemical-oxygen-demand", "BOD"))],
+    *[Spec(f"channel_{end}_water_x-section_{c}__mass_flow_rate", "RCHRES", f"{io}{w}", "mass_rate", section="OXRX")
+      for end, io in (("entrance", "I"), ("exit", "RO"))
+      for c, w in (("oxygen~dissolved", "DOX"), ("biochemical-oxygen-demand", "BOD"))],
+    # RCHRES, section NUTRX, dissolved: ammonia, nitrite and phosphate only where TAMFG, NO2FG and PO4FG are on
+    *[Spec(f"channel_water_{c}__mass_concentration", "RCHRES", w, "concentration", section="NUTRX", option=o)
+      for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
+                      ("ammonium-as-nitrogen", "NH4", "TAMFG"), ("ammonia-as-nitrogen~un-ionized", "NH3", "TAMFG"),
+                      ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
+    *[Spec(f"channel_{end}_water_x-section_{c}__mass_flow_rate", "RCHRES", f"{io}{w}", "mass_rate", section="NUTRX",
+           option=o)
+      for end, io in (("entrance", "I"), ("exit", "RO"))
+      for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
+                      ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
 ]
 # A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL) can be set: HSPF builds one time
 # series instruction for each such entry and applies its linear transform A*x + B to every value it reads; setting
@@ -94,26 +187,74 @@ TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 3, 4, 5, 16, 135, 155
 TS_INPDAT = 195
 TS_SVOL, TS_SNUM, TS_SMEMN, TS_TVOL, TS_TNUM, TS_TGRPN, TS_TMEMN = 201, 203, 206, 211, 213, 214, 216
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
-         "flow": "m3 s-1"}
+         "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
+         "areal_mass": "kg m-2", "areal_mass_rate": "kg m-2 s-1", "concentration": "kg m-3", "mass": "kg",
+         "mass_rate": "kg s-1"}
 GRIDS = ["PERLND", "IMPLND", "RCHRES"]  # and grid 3, the reach inflows that can be set, if the UCI has any
-FLUXES = {"depth_rate", "volume_rate", "flow"}  # NaN at time 0, before HSPF has computed a step
+# NaN at time 0, before HSPF has computed a step
+FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
 
 
 def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     """SI per HSPF internal unit. HSPF converts a UCI's values to its internal units as it reads them: PERLND and
     IMPLND water is in inches in both unit systems (HPERWAT, HIMPWAT); RCHRES volumes are in ft3, depths in ft and
     flows in ft3/s when UUNITS is 1 (English), m3, m and m3/s when it is 2 (HRCHHYD). Fluxes in the OSV are totals
-    over HSPF's last interval, so a rate divides by the interval."""
+    over HSPF's last interval, so a rate divides by the interval.
+
+    Temperatures are in degrees C in both unit systems: PSTEMP's soil temperatures and PWTGAS's and IWTGAS's outflow
+    temperatures (HPERTMP.FOR "units are deg c", HPERGAS.FOR and HIMPGAS.FOR "deg. c"; each converts to deg F only
+    to print, TFACTA 1.8, TFACTB 32), and HTRCH's water temperature TW (HRCHHTR.FOR, HTPRT: SFACTA, SFACTB). HTRCH
+    keeps heat as temperature times volume, relative to 0 deg C: deg C ft3 (English) or deg C m3 (metric) for the
+    reach's store RHEAT and its inflow, outflow and exchange (HRCHHTR.FOR "kcal.vol/l", HTEXCH = DELTTW*VOL), which
+    HTPRT prints at 112.37 BTU per deg C ft3 or 1000 kcal per deg C m3; and kcal/m2 per interval for the heat
+    balance components QTOTAL to QBED in both unit systems (HTPRT's XFACTA: 0.369 BTU/ft2 per kcal/m2, or 1). The
+    wrapper turns kcal into J at 4186.8 J per kcal, the International Table calorie HSPF's BTU factors match, and
+    deg C m3 into J at 1000 kcal per deg C m3.
+
+    Land sediment is in short tons per acre in both unit systems: PERLND's detached storage DETS and its fluxes
+    (HPERSED.FOR "units are tons/acre", printed at 1.0 tons/ac or 2.241 tonnes/ha) and IMPLND's solids SLDS and
+    SOSLD (HIMPSLD.FOR, the same factors). RCHRES keeps concentrations in mg/l in both systems, and masses as
+    concentration times volume, mg/l ft3 (English) or mg/l m3 (metric): SEDTRN's suspended and bed storage and its
+    inflow, deposition and outflow (HRCHSED.FOR "(mg/l)*ft3 or (mg/l)*m3", printed at 3.121E-08 tons or 1.0E-06
+    tonnes per unit), and its bed depth BEDDEP in ft or m. OXRX's dissolved oxygen and BOD are the same: mg/l, and
+    inflow and outflow in mg/l times volume (HRCHOXR.FOR; printed at 6.2428E-05 lb or 1.0E-03 kg per unit, HRCH.FOR).
+    Dissolved oxygen and carbon dioxide in land outflows are mg/l in both systems (HPERGAS.FOR, HIMPGAS.FOR).
+    NUTRX's dissolved nutrients are as OXRX's (HRCHNUT.FOR, printed by the same factors)."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
+    vol = CFS if english else 1.0
     return {
         "depth": IN,
         "depth_rate": IN * per_s,
         "length": FT if english else 1.0,
-        "volume": CFS if english else 1.0,
-        "volume_rate": (CFS if english else 1.0) * per_s,
-        "flow": CFS if english else 1.0,
+        "volume": vol,
+        "volume_rate": vol * per_s,
+        "flow": vol,
+        "temperature": 1.0,
+        "heat": RHO_C * vol,
+        "heat_rate": RHO_C * vol * per_s,
+        "energy_flux": KCAL * per_s,
+        "areal_mass": TON_AC,
+        "areal_mass_rate": TON_AC * per_s,
+        "concentration": 1.0e-3,
+        "mass": 1.0e-3 * vol,
+        "mass_rate": 1.0e-3 * vol * per_s,
     }[kind]
+
+
+def _word(spec: Spec, info: dict) -> int:
+    """The OSV word (1-based) of a variable: its name's word in HSPF's include file, plus its element of an array."""
+    if spec.index >= info["words"] // (2 if info["type"] == "DOUBLE PRECISION" else 1):
+        raise IndexError(f"{spec.word}({spec.index + 1}) is past the array's end")
+    return info["word"] + spec.index * (2 if info["type"] == "DOUBLE PRECISION" else 1)
+
+
+def _si(raw: np.ndarray, factor: float) -> float:
+    """HSPF's words (summed, for a layered store) in SI; NaN for HSPF's undefined value, -1.0E30, which it gives an
+    outflow temperature or concentration over an interval with no outflow (HPERGAS.FOR, HIMPGAS.FOR)."""
+    if (raw <= UNDEF).any():
+        return np.nan
+    return float(raw.sum()) * factor
 
 
 def _osvmap(hspf: Path) -> dict:
@@ -418,9 +559,12 @@ class HspfBmi(Bmi):
                 continue
             words = self._osv[spec.optype]
             uu = words["UUNITS"]["word"]
-            flag = words[FLAGS[spec.optype]]["word"]
+            flags = [words[FLAGS[spec.flag_section]]["word"]] + ([words[spec.option]["word"]] if spec.option else [])
             factor = np.array([_factor(spec.kind, int(state[op][uu - 1]), self._engine.delt) for op in members])
-            active = np.array([state[op][flag - 1] == 1 for op in members])
+            # a section is on when its flag is above 0, as HSPF tests OXFG and NUTFG, which are 2 for their low-water
+            # option (HRCH.FOR, HRCHOXR.FOR); an option flag sits inside its section's part of the OSV, so it is read
+            # only if the section is on
+            active = np.array([all(f <= len(state[op]) and state[op][f - 1] > 0 for f in flags) for op in members])
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active)
         self._boundaries = find_boundaries(self._engine)
         if self._boundaries:
@@ -453,16 +597,15 @@ class HspfBmi(Bmi):
             if var.spec is BOUNDARY:  # set by the caller; not in the OSV
                 continue
             info = self._osv[var.spec.optype][var.spec.word]
-            w = info["word"] - 1
+            w = _word(var.spec, info) - 1
             for i, op in enumerate(var.ops):
                 words = state[op]
                 if not var.active[i] or (at_start and var.spec.kind in FLUXES):
                     var.value[i] = np.nan
                 elif info["type"] == "DOUBLE PRECISION":
-                    var.value[i] = words[w : w + 2].view("<f8")[0] * var.factor[i]
+                    var.value[i] = _si(words[w : w + 2].view("<f8"), var.factor[i])
                 else:
-                    raw = words[w : w + var.spec.layers].view("<f4").astype(np.float64)
-                    var.value[i] = raw.sum() * var.factor[i]
+                    var.value[i] = _si(words[w : w + var.spec.layers].view("<f4").astype(np.float64), var.factor[i])
 
     def _write(self) -> None:
         """Set values into HSPF's OSV before it goes on. Only values that changed since the pause are written, so
@@ -479,11 +622,12 @@ class HspfBmi(Bmi):
                 if not np.isfinite(new[i]) or new[i] == var.value[i]:
                     continue
                 native = new[i] / var.factor[i]
+                w = _word(var.spec, info)
                 if info["type"] == "DOUBLE PRECISION":
                     lo, hi = np.array([native], "<f8").view("<i4")
-                    words = [(info["word"], int(lo)), (info["word"] + 1, int(hi))]
+                    words = [(w, int(lo)), (w + 1, int(hi))]
                 else:
-                    words = [(info["word"], int(np.array([native], "<f4").view("<i4")[0]))]
+                    words = [(w, int(np.array([native], "<f4").view("<i4")[0]))]
                 for word, bits in words:
                     self._engine.set_word(*op.address(word), bits)
         self._pending.clear()
@@ -636,7 +780,8 @@ class HspfBmi(Bmi):
         src = np.broadcast_to(np.asarray(src, dtype=float), inds.shape)
         if var.spec is BOUNDARY and np.any(src < 0):
             raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach")
-        off = [var.ops[i].optno for i, a in zip(inds, var.active[inds]) if not a]
+        # NaN, the value read there, is accepted where the section is off, and writes nothing
+        off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")
         self._fresh()
