@@ -57,13 +57,12 @@ instructions (instruction 523 sits 459 KB into it, within the overrun's reach). 
 TEST13 and TEST16 (special actions) looped; the Salinas model lost an instruction. Where the overrun lands depends
 on the link, so a model could also run on with damaged data.
 
-In this branch the build links with Apple's classic linker (`-Wl,-ld_classic`) where the linker takes it, and
-`tools/check_commons.py` compares each COMMON block's room in the linked program with the largest declaration among
-the objects linked into it, and fails the build if a block is short. With it, all of RESPEC's standard tests pass as
-before, TEST13 and TEST16 finish, and both Salinas UCIs run. The branch `test13-test16-dss` fixes the same fault
-another way, with a `BLOCK DATA` that defines `/CRINTP/` at its full size for every linker. That fix doesn't depend
-on a linker Apple has deprecated and should replace the `-ld_classic` commit here; `tools/check_commons.py` still
-guards against the next block left short. The same build on Linux (gfortran 12 and GNU ld 2.40, in a Debian 12
+The build links `fortran/crintp.f`, a `BLOCK DATA` that defines `/CRINTP/` at its full size for every linker
+(docs/feasibility.md), and `tools/check_commons.py` compares each COMMON block's room in the linked program with the
+largest declaration among the objects linked into it, and fails the build if a block is short. With them, all of
+RESPEC's standard tests pass as before, TEST13 and TEST16 finish, and both Salinas UCIs run. (The Salinas runs here
+were first made with Apple's classic linker, `-Wl,-ld_classic`, which also sizes blocks by their largest declaration;
+the `BLOCK DATA` replaced it, since Apple has deprecated that linker.) The same build on Linux (gfortran 12 and GNU ld 2.40, in a Debian 12
 container) gives `/CRINTP/` its 1,388,000 bytes and runs TEST13 and TEST16 to the end. Windows was not tried; MSYS2's
 linker is GNU ld.
 
