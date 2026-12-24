@@ -31,6 +31,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=.exe ;; *) EXE= ;; esac
 # comma, and HSPF reads format text from its message file that way (DISPLY tables). The one file that needs
 # legacy argument checking has no formatted I/O, and the runtime's I/O options come from the main program.
 FFLAGS=${FFLAGS:--O2 -fno-automatic -fallow-argument-mismatch -w}
+read -r -a FF <<< "$FFLAGS"   # the flags as words; every path below is quoted, so the build folder may have spaces
 
 mkdir -p "$B/download"
 TGZ="$B/download/FORTRAN-$TAG.tar.gz"
@@ -72,10 +73,10 @@ for d in $LIBS; do
       *) if echo "$ex" | grep -qx "$lb"; then continue; fi ;;
     esac
     o="$B/obj/$d/${b%.*}.o"
-    inc="-I$S/$d -I$S/HSPF125 -I$S/ADWDM -I$S/UTIL -I$S/AIDE -J $B/obj/$d"
-    if ! $FC $FFLAGS $inc -c "$f" -o "$o" 2> "$o.err"; then
+    inc=(-I"$S/$d" -I"$S/HSPF125" -I"$S/ADWDM" -I"$S/UTIL" -I"$S/AIDE" -J "$B/obj/$d")
+    if ! "$FC" "${FF[@]}" "${inc[@]}" -c "$f" -o "$o" 2> "$o.err"; then
       # argument-shape mismatches gfortran accepts only under -std=legacy
-      if ! $FC $FFLAGS -std=legacy $inc -c "$f" -o "$o" 2> "$o.err"; then
+      if ! "$FC" "${FF[@]}" -std=legacy "${inc[@]}" -c "$f" -o "$o" 2> "$o.err"; then
         echo "failed to compile $d/$b:" >&2
         cat "$o.err" >&2
         exit 1
@@ -88,21 +89,21 @@ done
 
 DRV="$B/obj/drv"
 mkdir -p "$DRV"
-$FC $FFLAGS -I"$D" -c "$D/HSPFBAT.FOR" -o "$DRV/HSPFBAT.o"
-$FC $FFLAGS -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
-$FC $FFLAGS -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
+"$FC" "${FF[@]}" -I"$D" -c "$D/HSPFBAT.FOR" -o "$DRV/HSPFBAT.o"
+"$FC" "${FF[@]}" -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
+"$FC" "${FF[@]}" -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
 "$PY" -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
-$FC $FFLAGS -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
+"$FC" "${FF[@]}" -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
 # where each operation type keeps its date, for the hooks; the OSV map from the same include files
 "$PY" -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json" "$DRV/hspf_bmi_dates.inc"
-$FC $FFLAGS -I"$DRV" -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
-$FC $FFLAGS -I"$DRV" -c "$ROOT/fortran/hspf_bmi_main.f90" -o "$DRV/hspf_bmi_main.o"
+"$FC" "${FF[@]}" -I"$DRV" -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
+"$FC" "${FF[@]}" -I"$DRV" -c "$ROOT/fortran/hspf_bmi_main.f90" -o "$DRV/hspf_bmi_main.o"
 
-A=""
-for d in $LIBS; do A="$A $B/obj/lib$d.a"; done
+A=()
+for d in $LIBS; do A+=("$B/obj/lib$d.a"); done
 # the libraries call each other in both directions: list them twice
-$FC -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" $A $A 2>&1 | grep -v 'ld: warning' || true
-$FC -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" $A $A \
+"$FC" -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
+"$FC" -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "${A[@]}" "${A[@]}" \
   2>&1 | grep -v 'ld: warning' || true
 test -x "$B/stock/hspf$EXE" && test -x "$B/step/hspf$EXE"
 
@@ -112,7 +113,7 @@ cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
   echo "source: $URL"
   echo "sha256: $SHA256"
   echo "hspf: $(grep -h 'Version' "$D/versn.inc" | sed "s/.*-- //;s/'//")"
-  echo "compiler: $($FC --version | head -1)"
+  echo "compiler: $("$FC" --version | head -1)"
   echo "fflags: $FFLAGS"
   echo "platform: $(uname -sm)"
 } > "$B/BUILD.txt"
