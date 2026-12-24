@@ -117,6 +117,23 @@ def test_negative_inflow_is_refused(pair):
     np.testing.assert_array_equal(values(bound, Q), [0.0, np.nan])
 
 
+def test_inflows_hspf_cannot_hold_are_refused(pair):
+    # an infinite inflow, or one past HSPF's REAL range per interval, empties every reach below it without an error
+    bound, _ = pair
+    for bad in ([np.inf, np.nan], [1e40, np.nan]):
+        with pytest.raises(ValueError, match="finite"):
+            bound.set_value(Q, np.array(bad))
+    with pytest.raises(ValueError, match="2 indices and 1 values"):  # one value is not spread over both
+        bound.set_value(Q, np.array([0.5]))
+    for inds in ([-1], [2], [0.9]):
+        with pytest.raises(IndexError, match="whole numbers from 0 to 1"):
+            bound.set_value_at_indices(Q, inds, [0.5])
+    with pytest.raises(IndexError, match="more than once"):
+        bound.set_value_at_indices(Q, [1, 1], [0.5, 0.6])
+    bound.update()
+    np.testing.assert_array_equal(values(bound, Q), [np.nan, np.nan])  # nothing refused was kept
+
+
 def test_entry_without_a_transform(config, tmp_path):
     # the wrapper switches HSPF's transform on to set the inflow, and back off for NaN
     bound = start(config, tmp_path, "BOUND10B", ENTRY5)

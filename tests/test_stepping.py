@@ -252,3 +252,26 @@ def test_writing_every_store_back_leaves_the_run_unchanged(prepared, native10, c
     run_bmi(config(), write_back)
     result = compare_run(prepared, native10, tmp_path / "run")
     assert set(result.values()) <= {"identical", "reordered"}, result
+
+
+def test_values_and_indices_hspf_cannot_take_are_refused(config):
+    m = HspfBmi()
+    m.initialize(str(config()))
+    try:
+        lz = "soil_layer~lower_water__depth"  # a REAL in HSPF's OSV
+        n = m.get_grid_size(m.get_var_grid(lz))
+        before = m.get_value(lz, np.empty(n))
+        for bad in (np.inf, -np.inf, 1e40):
+            with pytest.raises(ValueError, match="finite"):
+                m.set_value_at_indices(lz, [0], [bad])
+        for inds in ([-1], [n], [0.0], [True]):
+            with pytest.raises(IndexError, match=f"whole numbers from 0 to {n - 1}"):
+                m.set_value_at_indices(lz, inds, [0.1])
+        with pytest.raises(IndexError, match="more than once"):
+            m.set_value_at_indices(lz, [0, 0], [0.1, 0.2])
+        vol = "channel_water__volume"  # one value is not spread over TEST10's five reaches
+        with pytest.raises(ValueError, match="5 indices and 1 values"):
+            m.set_value(vol, np.array([1000.0]))
+        np.testing.assert_array_equal(m.get_value(lz, np.empty(n)), before)  # nothing refused was kept
+    finally:
+        m.finalize()

@@ -40,6 +40,7 @@ TON_AC = 907.18474 / 4046.8564224  # kg m-2 per short ton per acre
 KCAL = 4186.8  # J per kcal (International Table calorie, which HSPF's BTU print factors match)
 RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m3 (HRCHHTR.FOR, HTPRT)
 UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
+F4_MAX = float(np.finfo(np.float32).max)  # the largest REAL HSPF can hold
 
 
 @dataclass(frozen=True)
@@ -804,8 +805,20 @@ class HspfBmi(Bmi):
         var = self._var(name)
         if not var.spec.settable:
             raise ValueError(f"{name} is an output only")
-        inds = np.asarray(inds, dtype=int)
-        src = np.broadcast_to(np.asarray(src, dtype=float), inds.shape)
+        inds, src = np.asarray(inds).ravel(), np.asarray(src, dtype=float).ravel()
+        if len(inds) != len(src):
+            raise ValueError(f"{name}: {len(inds)} indices and {len(src)} values")
+        n = var.value.size
+        if len(inds) and (not np.issubdtype(inds.dtype, np.integer) or inds.min() < 0 or inds.max() >= n):
+            raise IndexError(f"{name}: indices must be whole numbers from 0 to {n - 1}")
+        if len(np.unique(inds)) != len(inds):
+            raise IndexError(f"{name}: an index is given more than once")
+        # NaN has a meaning (below); an infinity, or a value HSPF's REAL can't hold in HSPF's own units, has none
+        real = var.spec is BOUNDARY or self._osv[var.spec.optype][var.spec.word]["type"] != "DOUBLE PRECISION"
+        given = ~np.isnan(src)
+        native = np.abs(src[given] / var.factor[inds][given])
+        if np.isinf(src).any() or (real and np.any(native > F4_MAX)):
+            raise ValueError(f"{name}: values must be finite, and within HSPF's single precision in its own units")
         if var.spec is BOUNDARY and np.any(src < 0):
             raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach")
         # NaN, the value read there, is accepted where the section is off, and writes nothing
