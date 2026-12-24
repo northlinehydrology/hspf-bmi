@@ -30,6 +30,8 @@
 !   getz <rec> <off>       the word at OSVM(off, rec), as 8 hex digits
 !   setz <rec> <off> <hex> set the word at OSVM(off, rec) from 8 hex digits
 !   dump <path>            every operation's OSV words, as a stream file
+!   want <path>            the OSV words gather writes: (rec, off) pairs of 32-bit integers in a stream file
+!   gather <path>          the words want named, now, in its order, as a stream file
 !   tsi <key>              time series instruction <key> (TSGPM(:, key)): its 220 words, as 8 hex digits each
 !   tsetz <key> <w> <hex>  set word <w> of time series instruction <key> from 8 hex digits
 !   wdmstart <key>         for an instruction that reads a WDM file: WDATIM's return code and the start of its
@@ -63,6 +65,8 @@ module hspf_bmi_serve
   integer, save :: lastkeys(2) = 0
   ! the WDM files' units (FILES(11:14)), from EXT_UPDATE
   integer, save :: wdmunits(4) = 0
+  ! the OSV words gather writes, as (rec, off) pairs, from want
+  integer, allocatable, save :: wanted(:, :)
 
 contains
 
@@ -91,7 +95,8 @@ contains
     integer, intent(in) :: fopkey, lopkey
     character(len=512) :: line, path
     character(len=8) :: cmd
-    integer :: rec, off, ios, k, ival, d(5), u, j, w, retcod, strt(6), stop(6), tstep, tcode
+    integer :: rec, off, ios, k, ival, d(5), u, j, w, retcod, strt(6), stop(6), tstep, tcode, n
+    integer(8) :: bytes
 
     lastkeys = [fopkey, lopkey]
     ! the date the ingroup's first operation keeps in its OSV; date_word, from tools/osvmap.py, gives where each
@@ -200,6 +205,38 @@ contains
           write (*, '(a)') '@hspfbmi ok'
         else
           write (*, '(a)') '@hspfbmi error dump_open'
+        end if
+      case ('want')
+        path = adjustl(line(index(line, 'want') + 4:))
+        if (allocated(wanted)) deallocate (wanted)
+        open (newunit=u, file=trim(path), access='stream', form='unformatted', status='old', iostat=ios)
+        if (ios == 0) then
+          inquire (unit=u, size=bytes)
+          n = int(bytes / 8)
+          allocate (wanted(2, n))
+          if (n > 0) read (u, iostat=ios) wanted
+          close (u)
+          if (ios == 0) then
+            if (any(wanted(1, :) < 1 .or. wanted(1, :) > posvsz .or. wanted(2, :) < 1 .or. wanted(2, :) > 500)) ios = 1
+          end if
+          if (ios /= 0) deallocate (wanted)
+        end if
+        if (ios == 0) then
+          write (*, '(a)') '@hspfbmi ok'
+        else
+          write (*, '(a)') '@hspfbmi error bad_want'
+        end if
+      case ('gather')
+        path = adjustl(line(index(line, 'gather') + 6:))
+        ios = 1
+        if (allocated(wanted)) open (newunit=u, file=trim(path), access='stream', form='unformatted', &
+                                     status='replace', iostat=ios)
+        if (ios == 0) then
+          write (u) (osvm(wanted(2, j), wanted(1, j)), j = 1, size(wanted, 2))
+          close (u)
+          write (*, '(a)') '@hspfbmi ok'
+        else
+          write (*, '(a)') '@hspfbmi error gather'
         end if
       case default
         write (*, '(a,a)') '@hspfbmi error unknown_command ', trim(cmd)

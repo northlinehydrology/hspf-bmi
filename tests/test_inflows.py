@@ -232,8 +232,9 @@ def test_setting_inflows_reads_no_state(pair, monkeypatch):
     # an inflow set and read back needs nothing from HSPF's state, so a loop that only sets inflows writes no dumps
     bound, _ = pair
     dumps = []
-    real = bound._engine.dump_flat
-    monkeypatch.setattr(bound._engine, "dump_flat", lambda: dumps.append(1) or real())
+    for read in ("dump", "dump_flat", "gather"):  # every way the wrapper reads HSPF's state
+        real = getattr(bound._engine, read)
+        monkeypatch.setattr(bound._engine, read, lambda real=real: dumps.append(1) or real())
     for v in (0.5, 0.25, np.nan):
         bound.set_value(Q, np.array([v, 0.0]))
         bound.update()

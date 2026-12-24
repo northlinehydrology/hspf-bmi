@@ -252,8 +252,9 @@ def _word(spec: Spec, info: dict) -> int:
 
 
 # The format tools/osvmap.py writes into a build's osvmap.json (its FORMAT, the same number). Builds made by hspf-bmi
-# 0.1.x carry none: their map lacks the water quality words and their hooks the inflows' instruction keys.
-BUILD_FORMAT = 2
+# 0.1.x carry none: their map lacks the water quality words and their hooks the inflows' instruction keys. Format 2
+# (0.2.0) lacks the hooks' want and gather commands.
+BUILD_FORMAT = 3
 
 
 def _osvmap(hspf: Path) -> dict:
@@ -484,7 +485,7 @@ class _Var:
     ops: list[Operation] = field(default_factory=list)
     factor: np.ndarray | None = None
     active: np.ndarray | None = None
-    idx: np.ndarray | None = None  # each operation's words in a flat OSV dump (Engine.dump_flat), one row per operation
+    idx: np.ndarray | None = None  # each operation's words in what Engine.gather gives, one row per operation
     double: bool = False  # the words are a DOUBLE PRECISION value, low word first
 
 
@@ -510,7 +511,7 @@ class HspfBmi(Bmi):
         self._pending: dict[str, np.ndarray] = {}
         self._boundaries: list[Boundary] = []
         self._stale = False
-        self._raw: np.ndarray | None = None  # HSPF's OSV at this pause (Engine.dump_flat)
+        self._raw: np.ndarray | None = None  # the OSV words the variables read, at this pause (Engine.gather)
         self._at_start = False
         self._decoded: set[str] = set()  # variables decoded from _raw
         self._held: set[str] = set()  # variables someone holds a get_value_ptr array of
@@ -649,6 +650,15 @@ class HspfBmi(Bmi):
             self._grids.append(reaches)
             self._vars[BOUNDARY.name] = _Var(BOUNDARY, len(self._grids) - 1, np.full(len(reaches), np.nan), reaches,
                                              factor, np.ones(len(reaches), bool))
+        # HSPF gives only the words the variables read, each once, rather than its whole OSV: for a large model the
+        # OSV is tens of MB and the variables' words tens of kB. Each variable's rows then index those words; a row
+        # whose section is off points at the first word, and reads NaN
+        read = [v for v in self._vars.values() if v.idx is not None]
+        flat = np.unique(np.concatenate([v.idx[v.active].ravel() for v in read] + [np.array([next(iter(
+            self._engine.starts.values()))], dtype=np.intp)]))
+        self._engine.want(flat)
+        for v in read:
+            v.idx = np.where(v.active[:, None], np.searchsorted(flat, v.idx), 0)
 
     def boundaries(self) -> list[dict]:
         """The reach inflows that can be set (grid 3), in the order of their values: each one's reach and the WDM
@@ -660,7 +670,7 @@ class HspfBmi(Bmi):
         """Dump HSPF's state if it has run since the last dump. Dumping is put off until a value is asked for, so a
         run nobody reads between pauses writes no state dumps; each variable is decoded only when it is asked for."""
         if self._stale:
-            self._raw = self._engine.dump_flat()
+            self._raw = self._engine.gather()
             self._at_start = self._engine.pause.time == self._start
             self._decoded.clear()
             self._stale = False
