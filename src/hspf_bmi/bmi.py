@@ -547,8 +547,8 @@ class HspfBmi(Bmi):
     NaN while an entry gives its dataset's values, and a value set holds from the next update until set again (NaN
     gives the dataset back).
     States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
-    that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
-    UUNITS).
+    that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI
+    (RCHRES by its UUNITS).
     """
 
     def __init__(self):
