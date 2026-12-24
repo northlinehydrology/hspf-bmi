@@ -180,10 +180,9 @@ which `docs/feasibility.md` recommends. Here it does not matter: none of the mod
 option (`VLE` is 1). The same copy started at 2022-01-01 00:00 gives the same comparison.
 
 The Salinas climate datasets start at 1947-10-01 00:00, exactly at START. That does not bring in the first-read
-shift of TEST05 and TEST11. As the corrected diagnosis in the `standards` branch's `docs/feasibility.md` explains, the
-WDM library places a run's first read early only when the read starts before its data at a step longer than the
-run's. The Salinas and Cameron County inputs are hourly, at the run's own step, and the stepped Salinas HBN files are
-identical to the unbroken run's.
+shift of TEST05 and TEST11. As `docs/feasibility.md` explains, the WDM library places a run's first read early only
+when the read starts before its data at a step longer than the run's. The Salinas and Cameron County inputs are
+hourly, at the run's own step, and the stepped Salinas HBN files are identical to the unbroken run's.
 
 ### Cost
 
