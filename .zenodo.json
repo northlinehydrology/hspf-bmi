@@ -1,0 +1,28 @@
+{
+  "title": "hspf-bmi: HSPF paused one window at a time through the Basic Model Interface",
+  "upload_type": "software",
+  "description": "<p>hspf-bmi runs HSPF (Hydrological Simulation Program - FORTRAN) one window at a time under outside control, through the Basic Model Interface (BMI 2.0). HSPF runs once, start to end, from RESPEC's unchanged source; hspf-bmi fills in HSPF's own external-coupling hooks (HSPF_INI and EXT_UPDATE), so HSPF pauses at the end of each window and a Python wrapper reads and sets the water states of its pervious land (PERLND), impervious land (IMPLND) and reach (RCHRES) operations in SI units. Stepped daily this way on RESPEC's standard test models, HSPF's time series output is byte-identical to its unbroken run, except where HSPF's own results already depend on its inspan layout, which the documentation traces to the source.</p><p>License: BSD 3-Clause. HSPF itself is public-domain software developed for the U.S. EPA and USGS and maintained by RESPEC; it is not included, and the build script downloads RESPEC's source.</p>",
+  "creators": [
+    {
+      "name": "Sommerlot, Andrew",
+      "affiliation": "Northline Hydrology"
+    }
+  ],
+  "license": "BSD-3-Clause",
+  "keywords": [
+    "hydrology",
+    "watershed modeling",
+    "water quality",
+    "HSPF",
+    "Basic Model Interface",
+    "BMI",
+    "model coupling"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/respec/FORTRAN",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

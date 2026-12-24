@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hspf-bmi"
+version = "0.1.0"
+description = "HSPF through the Basic Model Interface (BMI 2.0), paused at each window inside one unbroken HSPF run, in SI units"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "Northline Hydrology", email = "info@northlinehydrology.com" }]
+dependencies = ["bmipy>=2.0", "numpy>=1.24"]
+keywords = ["hydrology", "HSPF", "watershed model", "BMI", "Basic Model Interface", "model coupling"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Fortran",
+    "Topic :: Scientific/Engineering :: Hydrology",
+]
+
+[project.scripts]
+hspf-bmi = "hspf_bmi.build:main"
+
+[project.optional-dependencies]
+wdm = ["wdmtoolbox>=10"]  # hspf_bmi.outputs compares WDM files by their series
+
+[project.urls]
+Homepage = "https://github.com/northlinehydrology/hspf-bmi"
+Issues = "https://github.com/northlinehydrology/hspf-bmi/issues"
+
+[dependency-groups]
+dev = ["pytest>=7", "pytest-timeout>=2", "wdmtoolbox>=10", "bmi-tester[units]"]
+
+[tool.uv.sources]
+# bmi-tester from CSDMS's main: 0.5.10, the latest release (June 2025), predates BMI 2.0's points grid type
+bmi-tester = { git = "https://github.com/csdms/bmi-tester", rev = "e2d626acb1d79b1e9696d5d2ddc77b78fe05ae73" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hspf_bmi"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"fortran" = "hspf_bmi/_assets/fortran"
+"tools/build_hspf.sh" = "hspf_bmi/_assets/tools/build_hspf.sh"
+"tools/osvmap.py" = "hspf_bmi/_assets/tools/osvmap.py"
+"tools/strip_hooks.py" = "hspf_bmi/_assets/tools/strip_hooks.py"
+"tools/include_case.py" = "hspf_bmi/_assets/tools/include_case.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "fortran", "tools", "tests", "docs", "README.md", "COMPATIBILITY.md", "CHANGELOG.md",
+           "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CITATION.cff", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

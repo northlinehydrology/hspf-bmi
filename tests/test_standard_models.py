@@ -1,0 +1,216 @@
+"""RESPEC's standard HSPF test models, each run stock and through the wrapper, every output file compared.
+
+The models are RESPEC's own regression set (test/hspf/standard in its source): PERLND, IMPLND and RCHRES with snow,
+water, sediment, heat, pesticides, nutrients and plankton, special actions, English and metric units, and 30-minute
+to daily steps. Each is run four ways from the same starting files:
+
+    native   stock HSPF, one unbroken run
+    step0    the stepping build with no window: it must write what stock HSPF writes
+    daily    HspfBmi, time_step 86400
+    hourly   HspfBmi, time_step 3600
+
+and every file the native run writes is compared with the same file from the other three (hspf_bmi.outputs):
+
+    identical    byte for byte
+    reordered    the same pages (.out, .eng, .met), warnings (.ech) or records (.hbn), byte for byte, in another order
+    same series  WDM files: the same datasets, attributes and values. Stock HSPF itself writes a WDM file's bytes
+                 differently on every run (it stamps each write with the time), so WDM bytes can't be compared.
+    differs      anything else
+
+EXPECTED lists, for each model and run, every file that is not identical. A file missing from it must be identical,
+so the test fails on any change, better or worse. The differences listed come from HSPF itself, not the wrapper
+(docs/feasibility.md, "What differs and why"):
+
+- TEST05 and TEST11: an input dataset with no value at the run's first point is shifted one interval within HSPF's
+  first inspan only. LATE05 and LATE11, the same models started a day later, match.
+- TEST07 and TEST08: which repeated warnings HSPF prints depends on the inspan; the results don't.
+- TEST15 hourly: the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than
+  a day differ. Daily windows match.
+
+LATE<nn> is TEST<nn> with START moved to 1976/01/02. WOUT10 is TEST10 writing four of its series to the WDM file
+(tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 need HEC-DSS, which the
+build leaves out; TEST13 and TEST16 don't finish with this build (docs/feasibility.md, open items).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from hspf_bmi import HspfBmi
+from hspf_bmi.bmi import read_uci
+from hspf_bmi.outputs import compare_file
+
+from conftest import STEP, run_stock
+
+START_LINE = "  START       1976              END    1976"
+LATE_LINE = "  START       1976/01/02        END    1976/12/31"
+WOUT10_TARGETS = """EXT TARGETS
+<-Volume-> <-Grp> <-Member-><--Mult-->Tran <-Volume-> <Member> Tsys Tgap Amd ***
+<Name>   #        <Name> # #<-factor->strg <Name>   # <Name> #  tem strg strg***
+RCHRES   5 HYDR   RO                  AVER WDM    132 PREC     ENGL      REPL
+PERLND   1 PWATER PERO                SUM  WDM    113 FLOW     ENGL AGGR REPL
+IMPLND   1 IWATER SURO                SUM  WDM    119 FLOW     ENGL AGGR REPL
+RCHRES   4 HYDR   VOL                 AVER WDM    136 FLOW     ENGL AGGR REPL
+END EXT TARGETS
+"""
+
+MODELS = [f"{kind}{t}" for t in ("04", "05", "06", "07", "08", "09", "10", "11", "15") for kind in ("TEST", "LATE")]
+MODELS.insert(MODELS.index("LATE10") + 1, "WOUT10")
+RUNS = ["step0", "daily", "hourly"]
+R, D, S = "reordered", "differs", "same series"
+
+
+def _same(files: dict[str, str]) -> dict[str, dict[str, str]]:
+    return {"daily": files, "hourly": files}
+
+
+EXPECTED: dict[str, dict[str, dict[str, str]]] = {
+    "TEST05": {"daily": {"test05.d62": D, "test05.out": D, "test05.p92": D},
+               "hourly": {"test05.d62": D, "test05.out": R, "test05.p92": D}},
+    "LATE05": _same({"test05.out": R}),
+    "TEST06": {"hourly": "refused"},
+    "LATE06": {"hourly": "refused"},
+    "TEST07": _same({"test07.ech": D, "test07.out": R}),
+    "LATE07": _same({"test07.ech": D, "test07.out": R}),
+    "TEST08": _same({"test08.ech": D, "test08.out": R}),
+    "LATE08": _same({"test08.ech": D, "test08.out": R}),
+    "TEST09": _same({"test09.out": R}),
+    "LATE09": _same({"test09.out": R}),
+    "TEST10": _same({"test10.ech": R, "test10.out": R}),
+    "LATE10": _same({"test10.ech": R, "test10.out": R}),
+    "WOUT10": {"step0": {"test.wdm": S}, **_same({"test.wdm": S, "test10.ech": R, "test10.out": R})},
+    "TEST11": {"daily": {"test11.d67": D, "test11.eng": D, "test11.met": D, "test11.p96": D},
+               "hourly": {"test11.eng": D, "test11.met": D, "test11.p96": D}},
+    "LATE11": _same({"test11.eng": R, "test11.met": R}),
+    "TEST15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R},
+               "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
+    "LATE15": {"daily": {"test15.out": R, "test15p.hbn": R, "test15r.hbn": R},
+               "hourly": {"test15.dis": D, "test15.out": D, "test15.plt": D, "test15p.hbn": D, "test15r.hbn": D}},
+}
+
+
+def model_folder(standard_states, name: str, dest: Path) -> tuple[Path, str]:
+    """A copy of the folder the model starts from, with its UCI; returns the folder and the UCI's name."""
+    t = name[-2:]
+    shutil.copytree(standard_states[t], dest)
+    uci = dest / f"TEST{t}.UCI"
+    if name.startswith("LATE"):
+        text = uci.read_text()
+        assert START_LINE in text
+        (dest / f"{name}.UCI").write_text(text.replace(START_LINE, LATE_LINE))
+    elif name == "WOUT10":
+        text = uci.read_text()
+        (dest / f"{name}.UCI").write_text(text.replace("END EXT SOURCES\n", "END EXT SOURCES\n\n" + WOUT10_TARGETS, 1))
+    return dest, f"{name}.UCI" if not name.startswith("TEST") else uci.name
+
+
+def run_step0(folder: Path, uci: str) -> None:
+    """The stepping build with no window: HSPF's inspans as stock HSPF lays them out, and no pause."""
+    env = dict(os.environ, HSPFBMI_WINDOW_MINUTES="0")
+    p = subprocess.run([str(STEP), uci], cwd=folder, env=env, input="go\n" * 4, text=True, capture_output=True,
+                       timeout=900)
+    assert p.returncode == 0, p.stdout[-2000:]
+    assert "@hspfbmi error" not in p.stdout, p.stdout[-2000:]
+
+
+def run_bmi(folder: Path, uci: str, run_dir: Path, step: int) -> None:
+    cfg = folder.parent / f"{run_dir.name}.toml"
+    cfg.write_text(f'uci = "{(folder / uci).as_posix()}"\nrun_dir = "{run_dir.as_posix()}"\n'
+                   f'hspf = "{STEP.as_posix()}"\ntime_step = {step}\n')
+    m = HspfBmi()
+    m.initialize(str(cfg))
+    try:
+        m.update_until(m.get_end_time())
+    finally:
+        m.finalize()
+
+
+@pytest.fixture(scope="module")
+def native(standard_states, tmp_path_factory):
+    """name -> (starting folder, UCI name, native run's folder, the files the native run wrote)."""
+    cache = {}
+
+    def get(name):
+        if name not in cache:
+            root = tmp_path_factory.mktemp(name.lower())
+            start, uci = model_folder(standard_states, name, root / "start")
+            out = root / "native"
+            shutil.copytree(start, out)
+            run_stock(out, uci)
+            before = {p.name: p.read_bytes() for p in start.iterdir()}
+            written = sorted(p.name for p in out.iterdir()
+                             if p.name != "error.fil" and before.get(p.name) != p.read_bytes())
+            assert written, f"stock HSPF wrote nothing for {name}"
+            cache[name] = (start, uci, out, written)
+        return cache[name]
+
+    return get
+
+
+@pytest.mark.parametrize("run", RUNS)
+@pytest.mark.parametrize("name", MODELS)
+def test_standard_model(native, tmp_path, name, run):
+    start, uci, out, written = native(name)
+    expected = EXPECTED.get(name, {}).get(run, {})
+    folder = tmp_path / "run"
+    if run == "step0":
+        shutil.copytree(start, folder)
+        run_step0(folder, uci)
+    elif expected == "refused":
+        # a time step shorter than the ingroup's INDELT can't be stepped
+        assert read_uci(start / uci)["indelt"][0] * 60 > 3600
+        with pytest.raises(ValueError, match="INDELT"):
+            run_bmi(start, uci, folder, 3600)
+        return
+    else:
+        run_bmi(start, uci, folder, 86400 if run == "daily" else 3600)
+    result = {f: compare_file(out / f, folder / f) for f in written}
+    # a WDM file's bytes match only when both runs stamp it in the same minute
+    result = {f: S if c == "identical" and f.lower().endswith(".wdm") else c for f, c in result.items()}
+    assert {f: c for f, c in result.items() if c != "identical"} == expected
+
+
+def test_metric_values_are_hspfs_own(native, tmp_path):
+    """LATE11 (metric, 30-minute step): PERLND 1's stores at each month's end through HspfBmi, in mm, are what HSPF
+    printed in its metric report for that month (to its three decimals). HSPF keeps PERLND water in inches in both
+    unit systems; the wrapper's SI values come back to HSPF's printed millimetres."""
+    import re
+    from datetime import datetime
+
+    import numpy as np
+
+    start, uci, out, _ = native("LATE11")
+    printed = {}
+    for page in re.split(r"\n(?=1\n)", (out / "test11.met").read_text(errors="replace")):
+        head = re.search(r"PERVIOUS LAND SEGMENT NO\.\s+1\s.*REPORT FOR MONTH 1976/\s*(\d+)", page)
+        if not head or "*** PWATER ***" not in page:
+            continue
+        lines = page[page.index("*** PWATER ***"):].splitlines()
+        i = next(k for k, ln in enumerate(lines) if ln.strip().startswith("STATE VARIABLES"))
+        printed[int(head[1])] = dict(zip(lines[i].split()[2:], map(float, lines[i + 2].split())))
+    assert len(printed) == 12
+    names = {"CEPS": "land_vegetation_canopy_water__depth", "UZS": "soil_layer~upper_water__depth",
+             "LZS": "soil_layer~lower_water__depth", "AGWS": "groundwater_layer~active_water__depth",
+             "SURS": "land~pervious_surface_water__depth", "IFWS": "soil_interflow_water__depth"}
+    folder = tmp_path / "model"
+    shutil.copytree(start, folder)
+    cfg = tmp_path / "late11.toml"
+    cfg.write_text(f'uci = "{(folder / uci).as_posix()}"\nrun_dir = "{(tmp_path / "run").as_posix()}"\n'
+                   f'hspf = "{STEP.as_posix()}"\n')
+    m = HspfBmi()
+    m.initialize(str(cfg))
+    try:
+        t0 = datetime(1976, 1, 2)
+        for month in range(1, 13):
+            end = datetime(1976 + month // 12, month % 12 + 1, 1)
+            m.update_until((end - t0).total_seconds())
+            for hspf_name, name in names.items():
+                mm = m.get_value(name, np.empty(3))[0] * 1000
+                assert mm == pytest.approx(printed[month][hspf_name], abs=0.0005 + 1e-9), (month, hspf_name)
+    finally:
+        m.finalize()

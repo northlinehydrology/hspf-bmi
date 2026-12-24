@@ -1,0 +1,57 @@
+# Build HSPF from RESPEC's source, stock and with hspf-bmi's hooks, and run the tests on Linux, macOS and Windows.
+#
+# The tests (tests/) run RESPEC's standard test models from the downloaded source: each model stock and through
+# HspfBmi at daily and hourly steps, every output file compared with stock HSPF's (tests/test_standard_models.py);
+# TEST10's values through the BMI against HSPF's own printout, a value set reaching HSPF, and CSDMS's bmi-tester.
+# Then `hspf-bmi build` from the package's own copy of the build files.
+
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  hspf:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    name: HSPF 12.5 on ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # Ubuntu's own gfortran (13 on 24.04): setup-fortran takes it from a Launchpad PPA, which times out now and then
+      - name: gfortran (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q gfortran && gfortran --version | head -1
+      - if: runner.os != 'Linux'
+        uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+          version: 13
+      - name: Build stock HSPF and the stepping build from RESPEC's source
+        run: tools/build_hspf.sh build
+      - uses: astral-sh/setup-uv@v5
+      - name: Python, the package and the test tools from uv.lock
+        run: uv sync --locked
+      - name: The package's tests
+        env:
+          HSPFBMI_REQUIRE: "1"
+        # a stuck test fails with its traceback after 10 minutes, and the run still reports every other test
+        run: uv run --no-sync pytest -q -rs -p no:warnings --timeout=600 --durations=10
+      - name: hspf-bmi build
+        env:
+          HSPFBMI_HOME: ${{ runner.temp }}/hspf-bmi-home
+        run: |
+          uv run --no-sync hspf-bmi build
+          uv run --no-sync hspf-bmi where

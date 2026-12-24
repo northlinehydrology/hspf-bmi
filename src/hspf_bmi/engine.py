@@ -1,0 +1,220 @@
+"""One HSPF run, paused at each window: the stepping build of HSPF as a subprocess, driven over stdin and stdout.
+
+The stepping build (tools/build_hspf.sh) is stock HSPF 12.5 with HSPF's own external-coupling hooks filled in
+(fortran/hspf_bmi_hooks.f90). HSPF calls HSPF_INI once at the start of the ingroup and EXT_UPDATE at the start of
+every inspan; with ``HSPFBMI_WINDOW_MINUTES`` set, HSPF_INI caps the inspan at that many minutes, and EXT_UPDATE
+stops and answers commands on stdin until it reads ``go``. Between pauses HSPF runs as it always does.
+
+HSPF keeps its state in COMMON blocks, so one process holds one HSPF run: each Engine is its own process.
+
+Protocol (each reply is one line starting ``@hspfbmi``):
+
+    HSPF says                                         the driver answers
+    @hspfbmi ingroup DELT OPST OPND EXTWID            (nothing: HSPF goes on to the first pause)
+    @hspfbmi pause YR MO DY HR MI FOPKEY LOPKEY       commands, then go
+    @hspfbmi done  YR MO DY HR MI FOPKEY LOPKEY       commands, then go (HSPF closes its files and exits)
+
+    ops               -> @hspfbmi op OMCODE OPTNO OSVKST OSVKND (one per operation), then @hspfbmi end
+    getz REC OFF      -> @hspfbmi val XXXXXXXX (the 32-bit word, hex)
+    setz REC OFF HEX  -> @hspfbmi ok
+    dump PATH         -> @hspfbmi ok (every operation's OSV to PATH)
+    any error         -> @hspfbmi error WHAT
+
+Dates are HSPF's: hour 1-24 and minute 1-60, the end of the interval named (1976 12 31 24 60 is the end of 1976).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+
+OSV_RECORD = 500  # words in one OSV record (COMMON /COSVM/ OSVM(500, ...))
+OMCODES = {1: "PERLND", 2: "IMPLND", 3: "RCHRES", 4: "COPY", 5: "PLTGEN", 6: "DISPLY", 7: "DURANL", 8: "GENER",
+           9: "MUTSIN", 10: "BMPRAC", 11: "REPORT"}
+
+
+class HspfError(RuntimeError):
+    """HSPF stopped, refused a command or answered something the driver did not expect."""
+
+
+def hspf_datetime(yr: int, mo: int, dy: int, hr: int, mi: int) -> datetime:
+    """HSPF's date for the end of an interval as a datetime (hour 24 minute 60 is the next midnight)."""
+    return datetime(yr, mo, dy) + timedelta(hours=hr - 1, minutes=mi)
+
+
+@dataclass(frozen=True)
+class Operation:
+    omcode: int  # 1 PERLND, 2 IMPLND, 3 RCHRES, ...
+    optno: int  # the operation's number in the UCI
+    osvkst: int  # its first and last OSV record
+    osvknd: int
+
+    @property
+    def optype(self) -> str:
+        return OMCODES.get(self.omcode, str(self.omcode))
+
+    def address(self, word: int) -> tuple[int, int]:
+        """OSV word (1-based, as tools/osvmap.py gives it) -> (record, offset) for getz and setz."""
+        rec, off = divmod(word - 1, OSV_RECORD)
+        if self.osvkst + rec > self.osvknd:
+            raise IndexError(f"word {word} is past {self.optype} {self.optno}'s OSV")
+        return self.osvkst + rec, off + 1
+
+
+@dataclass(frozen=True)
+class Pause:
+    kind: str  # "pause" or "done"
+    time: datetime  # the end of the last interval HSPF computed (the run's start at the first pause)
+
+
+class Engine:
+    """HSPF's stepping build running one UCI file in ``run_dir``, paused every ``window_minutes``."""
+
+    def __init__(self, exe: str | Path, run_dir: str | Path, uci: str, window_minutes: int):
+        self.run_dir = Path(run_dir)
+        self.log_path = self.run_dir / "hspf-bmi.log"
+        self._log = open(self.log_path, "w")
+        env = dict(os.environ, HSPFBMI_WINDOW_MINUTES=str(int(window_minutes)))
+        self._proc = subprocess.Popen([str(exe), uci], cwd=self.run_dir, env=env, text=True, bufsize=1,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.delt: int | None = None  # the ingroup's time step, minutes
+        self.pause: Pause | None = None
+        self.returncode: int | None = None
+        try:
+            first = self._read("ingroup", "pause", "done")
+            if first[0] == "ingroup":
+                self.delt = int(first[1])
+                first = self._read("pause", "done")
+            self.pause = self._pause(first)
+            self.operations = self._ops()
+        except BaseException:
+            self.kill()  # no paused HSPF left behind without a handle
+            raise
+
+    # ---- lines from HSPF
+
+    def _line(self) -> str | None:
+        line = self._proc.stdout.readline()
+        if not line:
+            return None
+        self._log.write(line)
+        return line.rstrip("\n")
+
+    def _read(self, *kinds: str) -> list[str]:
+        """The next protocol line, as words after "@hspfbmi"; HSPF's other output goes to the log."""
+        while True:
+            line = self._line()
+            if line is None:
+                self._exited()
+                raise HspfError(f"HSPF exited (code {self.returncode}) waiting for {'/'.join(kinds)}; "
+                                f"see {self.log_path} and the run's .ech file")
+            if not line.startswith("@hspfbmi "):
+                continue
+            words = line.split()[1:]
+            if words[0] == "error":
+                raise HspfError("HSPF: " + " ".join(words[1:]))
+            if words[0] in kinds:
+                return words
+            raise HspfError(f"expected {'/'.join(kinds)} from HSPF, got: {line}")
+
+    def _send(self, text: str) -> None:
+        if self._proc.poll() is not None:
+            self._exited()
+            raise HspfError(f"HSPF has exited (code {self.returncode})")
+        self._proc.stdin.write(text + "\n")
+        self._proc.stdin.flush()
+
+    def _exited(self) -> None:
+        self.returncode = self._proc.wait()
+        self._log.flush()
+
+    @staticmethod
+    def _pause(words: list[str]) -> Pause:
+        yr, mo, dy, hr, mi = (int(w) for w in words[1:6])
+        if yr < 0:
+            raise HspfError(f"HSPF paused with no date (operation type unknown to this build): {words}")
+        return Pause(words[0], hspf_datetime(yr, mo, dy, hr, mi))
+
+    def _ops(self) -> list[Operation]:
+        self._send("ops")
+        ops = []
+        while True:
+            w = self._read("op", "end")
+            if w[0] == "end":
+                return ops
+            ops.append(Operation(*(int(x) for x in w[1:5])))
+
+    # ---- commands at a pause
+
+    @property
+    def done(self) -> bool:
+        return self.pause is not None and self.pause.kind == "done"
+
+    def go(self) -> Pause:
+        """Let HSPF run to its next pause (or to "done", after its last inspan)."""
+        if self.done:
+            raise HspfError("the run is at its end")
+        self._send("go")
+        self.pause = self._pause(self._read("pause", "done"))
+        return self.pause
+
+    def get_word(self, rec: int, off: int) -> int:
+        self._send(f"getz {rec} {off}")
+        return int(self._read("val")[1], 16)
+
+    def set_word(self, rec: int, off: int, word: int) -> None:
+        self._send(f"setz {rec} {off} {word & 0xFFFFFFFF:08X}")
+        self._read("ok")
+
+    def dump(self) -> dict[Operation, np.ndarray]:
+        """Every operation's OSV now, as 32-bit words (index = OSV word - 1)."""
+        path = self.run_dir / ".hspf-bmi-osv.bin"
+        self._send(f"dump {path}")
+        self._read("ok")
+        raw = np.fromfile(path, dtype="<i4")
+        out, i = {}, 0
+        for op in self.operations:
+            head = tuple(int(x) for x in raw[i : i + 4])
+            if head != (op.omcode, op.optno, op.osvkst, op.osvknd):
+                raise HspfError(f"OSV dump out of step at {op}: {head}")
+            n = OSV_RECORD * (op.osvknd - op.osvkst + 1)
+            out[op] = raw[i + 4 : i + 4 + n].copy()
+            i += 4 + n
+        return out
+
+    def kill(self) -> None:
+        """Stop HSPF at once, without letting it finish its run (for a run that is being abandoned)."""
+        if self._proc.poll() is None:
+            self._proc.kill()  # this run's own process, by its PID
+        self._proc.wait()
+        for f in (self._proc.stdin, self._proc.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
+        self.returncode = self._proc.returncode
+        self._log.close()
+
+    def close(self, timeout: float | None = None) -> int:
+        """Let HSPF run to its end and exit (closing stdin answers every later pause with "go"), so it finishes
+        writing its output files. Returns HSPF's exit code."""
+        if self._proc.poll() is None:
+            try:
+                self._proc.stdin.close()
+            except OSError:
+                pass
+            for _ in iter(self._line, None):
+                pass
+            try:
+                self._proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()  # this run's own process, by its PID
+                self._proc.wait()
+        self._exited()
+        self._log.close()
+        return self.returncode

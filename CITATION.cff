@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: "If you use hspf-bmi in your work, please cite it as below."
+title: "hspf-bmi: HSPF paused one window at a time through the Basic Model Interface"
+type: software
+version: 0.1.0
+date-released: 2026-12-24
+authors:
+  - family-names: Sommerlot
+    given-names: Andrew
+    affiliation: Northline Hydrology
+license: BSD-3-Clause
+repository-code: "https://github.com/northlinehydrology/hspf-bmi"
+keywords:
+  - hydrology
+  - watershed model
+  - water quality
+  - HSPF
+  - Basic Model Interface
+  - BMI
+  - model coupling
+references:
+  - type: software
+    title: "HSPF (Hydrological Simulation Program - FORTRAN), version 12.5"
+    authors:
+      - name: "RESPEC"
+    url: "https://github.com/respec/FORTRAN"
+  - type: report
+    title: "Hydrological Simulation Program--Fortran, User's Manual for Version 11"
+    authors:
+      - family-names: Bicknell
+        given-names: Brian R.
+      - family-names: Imhoff
+        given-names: John C.
+      - family-names: Kittle
+        given-names: John L., Jr.
+      - family-names: Donigian
+        given-names: Anthony S., Jr.
+      - family-names: Johanson
+        given-names: Robert C.
+    institution:
+      name: "U.S. Environmental Protection Agency"
+    year: 1997
+    number: "EPA/600/R-97/080"

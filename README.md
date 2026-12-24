@@ -1,10 +1,182 @@
 # hspf-bmi
 
-A Basic Model Interface (BMI 2.0, CSDMS) for HSPF, the Hydrological Simulation Program - FORTRAN.
+[![test](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml)
+[![PyPI](https://img.shields.io/pypi/v/hspf-bmi)](https://pypi.org/project/hspf-bmi/)
 
-Work in progress.
+A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HSPF, the Hydrological Simulation
+Program - FORTRAN. HSPF runs once, start to end, as it always does; the wrapper pauses it at the end of each window (a
+day, for a coupled basin model) through HSPF's own external-coupling hooks, so a driver can read and set its water
+states between windows and run it beside other models. Output stepped through the wrapper is stock HSPF's.
 
-## License
+**hspf-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency, the U.S. Geological
+Survey or RESPEC.** It is named for HSPF so that people looking for that model can find it.
 
-BSD 3-Clause (LICENSE). HSPF itself is public-domain software developed for the U.S. EPA and USGS and maintained by
-RESPEC; it is not part of this repository.
+**Status:** 0.1.0, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/)), alpha: the interface may
+still change. It works with HSPF 12.5 (RESPEC's tag 12.5.3.0), built by gfortran on Linux, macOS and Windows
+([COMPATIBILITY.md](COMPATIBILITY.md)). What it has:
+
+- `HspfBmi`, a BMI 2.0 model in Python with seconds as its time unit (below, and [docs/bmi.md](docs/bmi.md));
+- the stepping build it runs on: RESPEC's HSPF libraries, unchanged, with hspf-bmi's main program and its versions
+  of HSPF's coupling hooks (`fortran/`);
+- `hspf-bmi build`, which downloads RESPEC's source, checks it and builds stock HSPF and the stepping build
+  (`tools/build_hspf.sh` in a source checkout);
+- tests that run RESPEC's standard models stock and through the wrapper and compare every file they write, and CI
+  that runs them on Linux, macOS and Windows.
+
+## Why
+
+HSPF is the watershed model EPA and USGS built for continuous simulation of runoff and water quality: pervious and
+impervious land segments, snow, soil and groundwater stores, reaches and reservoirs routed through FTABLEs, and their
+sediment, heat and chemistry. Many basin studies, TMDLs and regional models (the Chesapeake Bay Program's Phase 5
+watershed model among them) are HSPF models.
+
+A coupled basin model needs HSPF to stop each day, hand over its stores and flows, and take changes before going on:
+a groundwater model's exchange with the land, a water user's withdrawal from a reach, a power plant's heat. HSPF has
+no library to step. It does have hooks, added in 2002 for coupling HSPF to MODFLOW in the Integrated Hydrologic
+Model, that let a main program stop it at the start of every inspan. This wrapper fills those hooks in and builds
+nothing else into HSPF. BMI is the interface coupling frameworks (CSDMS tools, NOAA's NextGen, eWaterCycle) expect,
+and a driver such as [Basin Ledger](https://github.com/northlinehydrology/basinledger) steps BMI models together.
+
+## How it works
+
+1. **The stepping build.** `hspf-bmi build` downloads RESPEC's HSPF source (tag 12.5.3.0, checked by SHA-256) and
+   compiles it with gfortran twice: stock HSPF, and the same libraries with hspf-bmi's own main program and hooks.
+   `HSPF_INI` caps each inspan at the window; `EXT_UPDATE`, which HSPF calls at the start of every inspan, stops and
+   answers commands on standard input until told to go on.
+2. **One process per model.** HSPF keeps its state in COMMON blocks, so each `HspfBmi` runs its own HSPF as a
+   subprocess. At each pause the wrapper reads every operation's state (HSPF's OSV) and writes any value set through
+   the BMI, at word offsets taken from HSPF's include files by the compiler itself (`tools/osvmap.py`).
+3. **HSPF's files are its own.** HSPF reads the UCI and its WDM files and writes its reports, plots and WDM output
+   as it always does, in a copy of the UCI's folder.
+
+## Use from Python
+
+```bash
+pip install hspf-bmi    # or: uv add hspf-bmi
+hspf-bmi build          # downloads RESPEC's source, checks it and builds HSPF (needs bash, curl, tar, gfortran)
+```
+
+From a checkout: `uv sync`, then `uv run hspf-bmi build`.
+
+```python
+import numpy as np
+from hspf_bmi import HspfBmi
+
+m = HspfBmi()
+m.initialize("test10.toml")        # the UCI, a daily time step (docs/bmi.md)
+reaches = m.object_ids(2)          # RCHRES numbers: [1, 2, 3, 4, 5]
+m.update()                         # one day of HSPF
+q = m.get_value_ptr("channel_exit_water_x-section__volume_flow_rate")   # m3 s-1, per reach
+lzs = m.get_value("soil_layer~lower_water__depth", np.empty(1))         # m, per PERLND
+m.set_value("soil_layer~lower_water__depth", lzs + 0.01)                # HSPF goes on from the new store
+m.update_until(m.get_end_time())
+m.finalize()                       # HSPF closes its files and exits
+```
+
+```toml
+# test10.toml
+uci = "model/TEST10.UCI"
+time_step = 86400
+```
+
+The wrapper exposes the model as built: it adds no operations, connections or time series and changes no tables.
+
+- **Variables** are the water states and fluxes of the ingroup's operations, in SI: PERLND stores (canopy, surface,
+  upper zone, interflow, lower zone, active groundwater) and fluxes (moisture supply, surface runoff, interflow,
+  groundwater outflow, total outflow, deep percolation, potential and actual ET); IMPLND stores and fluxes; RCHRES
+  volume, depth, outflow, inflow, precipitation and evaporation. Stores can be set; fluxes are outputs.
+- **Grids:** one per operation type, each operation a point, in the order HSPF runs them.
+- **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
+  the HSPF variable it comes from.
+- **Refused:** a UCI with more than one ingroup, and a time step that is not a whole number of the ingroup's step.
+
+## What the tests found
+
+A run paused every day gives HSPF's unbroken run ([docs/feasibility.md](docs/feasibility.md)).
+`tests/test_standard_models.py` runs RESPEC's own regression models (TEST04 to TEST11 and TEST15, each also started
+a day later, and TEST10 writing to its WDM file: 19 models) four ways: stock HSPF, the stepping build with no
+pauses, and HspfBmi at daily and hourly steps. Every file stock HSPF writes is compared:
+
+- time series files (DISPLY tables, PLTGEN plots) byte for byte;
+- printed reports and warnings page by page, and HBN binary output record by record, each byte for byte: HSPF writes
+  them as it finishes each inspan, so pages and records for several operations can come out in another order;
+- WDM files by series, since stock HSPF stamps a WDM file's bytes with the time on every run.
+
+The models cover PERLND, IMPLND and RCHRES with snow, water, sediment, heat, pesticides, nutrients and plankton,
+utility operations, special actions, English and metric units, and 30-minute to daily steps. With no pauses, the
+stepping build writes what stock HSPF writes. Daily, every model matches except where HSPF's own results already
+depend on its inspan layout, in two places the note describes. The wrapper doesn't check for them yet; two rules keep
+a run clear of them:
+
+- an input dataset with no value at the run's first point is shifted one interval in HSPF's first inspan only, so
+  datasets should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
+- the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than a day differ
+  for it (TEST15 hourly). Daily windows, the default, do not.
+
+TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
+lists every file allowed to differ, so any other change fails it.
+
+Through the BMI (`tests/test_stepping.py`, `tests/test_run_folders.py`):
+
+- values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
+  units, and a reach's volume, depth and outflow (TEST10);
+- a value set reaches HSPF's state bit for bit in HSPF's own type (REAL, and RCHRES's DOUBLE PRECISION volume), and
+  HSPF computes from it;
+- writing every store back at every pause leaves TEST10's results unchanged, and the same test fails when one store
+  is written one bit off;
+- fluxes are NaN before the first step, `update_until` refuses a time inside a step before running, and
+  `get_value_ptr` arrays are read-only and current;
+- each instance runs in a copy of its own, a run folder inside the model's folder is never copied into itself, and
+  an instance dropped without `finalize` stops its HSPF.
+
+CSDMS's bmi-tester passes every stage (`tools/bmi_conformance.py`), and every variable name is checked against the
+pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
+
+## Build HSPF
+
+```bash
+tools/build_hspf.sh      # or, from an installed package: hspf-bmi build
+```
+
+The build needs bash, curl, tar, Python 3 and gfortran (GCC 13 in CI, 16 on macOS) and writes `build/` (not in the
+repository; `hspf-bmi build` writes the same to `HSPFBMI_HOME` or the platform's data folder): `stock/hspf`,
+`step/hspf`, HSPF's message file, the OSV map and RESPEC's source with its test models. On Windows it runs in an MSYS2
+or Git bash with gfortran on the PATH. HEC-DSS is not built.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+The tests run RESPEC's standard test models from the downloaded source and skip without the build
+(`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about
+half a minute on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same
+models at any window and writes a table of results.
+
+## Prior work
+
+CSDMS lists HSPF as not BMI compliant, and we know of no other interface that steps Fortran HSPF from outside.
+[HSP2](https://github.com/respec/HSPsquared) is RESPEC's Python reimplementation of HSPF for EPA.
+[PyHSPF](https://github.com/djlampert/PyHSPF) builds HSPF models and runs HSPF from Python.
+[wdmtoolbox](https://github.com/timcera/wdmtoolbox) and [hspfbintoolbox](https://github.com/timcera/hspfbintoolbox)
+read HSPF's WDM files and binary output; hspf-bmi's tests use wdmtoolbox to compare WDM files by series.
+
+Thanks to RESPEC for maintaining HSPF and publishing its source and standard tests, and to the EPA and USGS
+developers behind it, including the coupling hooks this wrapper fills in.
+
+## AI use
+
+hspf-bmi is designed and directed by Andrew Sommerlot and built with an AI coding assistant (Claude, by Anthropic),
+which wrote most of the code, tests and documentation under his direction and review.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Supported HSPF versions and how
+a new one is added are in [COMPATIBILITY.md](COMPATIBILITY.md).
+
+## Citing, license
+
+BSD 3-Clause (see LICENSE), copyright Andrew Sommerlot. HSPF is public-domain software developed for the U.S. EPA
+and USGS and maintained by RESPEC; it is not included here, and the build script downloads RESPEC's source.
+Citation details are in [CITATION.cff](CITATION.cff).
