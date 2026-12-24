@@ -21,6 +21,9 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Hydrology",
 ]
 
+[project.scripts]
+hspf-bmi = "hspf_bmi.build:main"
+
 [project.optional-dependencies]
 wdm = ["wdmtoolbox>=10"]  # hspf_bmi.outputs compares WDM files by their series
 
@@ -37,6 +40,16 @@ bmi-tester = { git = "https://github.com/csdms/bmi-tester", rev = "e2d626acb1d79
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hspf_bmi"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"fortran" = "hspf_bmi/_assets/fortran"
+"tools/build_hspf.sh" = "hspf_bmi/_assets/tools/build_hspf.sh"
+"tools/osvmap.py" = "hspf_bmi/_assets/tools/osvmap.py"
+"tools/strip_hooks.py" = "hspf_bmi/_assets/tools/strip_hooks.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "fortran", "tools", "tests", "docs", "README.md", "COMPATIBILITY.md", "CHANGELOG.md",
+           "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CITATION.cff", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

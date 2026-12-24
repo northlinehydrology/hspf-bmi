@@ -23,7 +23,7 @@ another. So it exposes what the UCI already has and builds nothing for a particu
 uci = "model/TEST10.UCI"   # the UCI file, relative to this file; HSPF runs in a copy of its folder
 run_dir = "runs/test10"     # the working copy; default runs/<uci name> beside this file
 time_step = 86400           # seconds per update(): a whole number of the ingroup's INDELT (default one day)
-hspf = "build/step/hspf"    # the stepping build; default $HSPFBMI_HSPF, else build/step/hspf in this checkout
+hspf = "build/step/hspf"    # the stepping build; default $HSPFBMI_HSPF, else build/ in a checkout, else hspf-bmi build's
 message_file = "build/hspfmsg.wdm"  # HSPF's message file; default beside the build
 ```
 

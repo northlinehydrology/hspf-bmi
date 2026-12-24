@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 from bmipy import Bmi
 
+from .build import find_executable
 from .engine import Engine, HspfError, Operation
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -105,7 +106,7 @@ def _osvmap(hspf: Path) -> dict:
 
     path = hspf.parent.parent / "osvmap.json"
     if not path.exists():
-        raise FileNotFoundError(f"no {path}: tools/build_hspf.sh writes it beside the build")
+        raise FileNotFoundError(f"no {path}: `hspf-bmi build` writes it beside the build")
     return json.loads(path.read_text())
 
 
@@ -195,10 +196,9 @@ class HspfBmi(Bmi):
         uci = (here / cfg["uci"]).resolve()
         if not uci.is_file():
             raise FileNotFoundError(uci)
-        hspf = Path(cfg.get("hspf") or os.environ.get("HSPFBMI_HSPF") or ROOT / "build" / "step" / "hspf")
-        hspf = (here / hspf).resolve()
+        hspf = (here / (cfg.get("hspf") or find_executable())).resolve()
         if not hspf.is_file():
-            raise FileNotFoundError(f"no HSPF stepping build at {hspf} (tools/build_hspf.sh; or set hspf or "
+            raise FileNotFoundError(f"no HSPF stepping build at {hspf} (`hspf-bmi build`; or set hspf or "
                                     "$HSPFBMI_HSPF)")
         msg = (here / cfg.get("message_file", hspf.parent.parent / "hspfmsg.wdm")).resolve()
         self._step = float(cfg.get("time_step", 86400))
