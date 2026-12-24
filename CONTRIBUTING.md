@@ -47,7 +47,9 @@ table of results.
 
 CI runs the tests on Linux, macOS and Windows (`.github/workflows/test.yml`). A release is a tag `v*` with the
 version in `pyproject.toml`, `src/hspf_bmi/__init__.py`, `CITATION.cff` and a `CHANGELOG.md` heading
-(`.github/workflows/publish.yml`; `uv run python tools/check_wheel.py` is its wheel check).
+(`.github/workflows/publish.yml`). Its wheel check, `uv run python tools/check_wheel.py`, runs each night too and
+should pass locally before a tag: it runs the suite from a folder outside the checkout, so a test that reads a file
+the check doesn't copy fails there and nowhere else.
 
 ## Conduct
 

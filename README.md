@@ -25,7 +25,8 @@ it has:
   (`tools/build_hspf.sh` in a source checkout);
 - tests that run RESPEC's standard models stock and through the wrapper and compare every file they write, and CI
   that runs them on Linux, macOS and Windows. Each night CI runs them again, on the locked dependencies and on the
-  newest release of each, and runs the first year of USGS's Salinas Valley model from its data release.
+  newest release of each, runs the first year of USGS's Salinas Valley model from its data release, and runs the
+  release's own check on a wheel of the commit.
 
 ## Why
 
