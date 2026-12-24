@@ -5,8 +5,16 @@
 - Reads cost less. At `initialize` HSPF is given the OSV addresses the variables use (a new hook command, `want`), and a
   read has it write only those words (`gather`), where each read wrote the whole OSV: 42 kB in place of 24 MB on the
   Salinas Valley model's upper half. Each variable is decoded only when it is asked for. TEST10 stepped hourly with a
-  read at every pause took 1.6 s for its year, against 9.9 s. Build HSPF again after upgrading (`hspf-bmi build`): the
-  build's format is now 3.
+  read at every pause took 1.6 s for its year, against 9.9 s. Build HSPF again after upgrading (`hspf-bmi build`).
+- A run's state can be saved and loaded: `save_state(path)`, `load_state(path)`, `get_state()` and `set_state(bytes)`,
+  as in swatplus-bmi (not part of BMI 2.0). The state is the run that reached the pause: the model's files and the HSPF
+  build by SHA-256, the time step, and each word the wrapper wrote into HSPF's memory, by pause. A load runs HSPF from
+  START to the saved pause in the same windows and writes those words at their pauses. A new hook command, `replay`,
+  does this without announcing the pauses on the way. The loaded run carries on exactly as the saved run would have: on
+  every standard model, daily and hourly, a run loaded at day 200 writes the saved run's files byte for byte (WDM and
+  DSS by series). A load takes HSPF's own run time to the saved pause. A state from another build, UCI, set of model
+  files, time step or START is refused (docs/state.md). The `replay` command makes the build's format 4, so HSPF is
+  built again after upgrading.
 
 ## 0.2.0 (2026-12-24)
 
