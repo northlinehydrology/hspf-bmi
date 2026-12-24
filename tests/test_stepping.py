@@ -124,3 +124,16 @@ def test_values_are_hspfs_own(native10, config):
                 assert inches == pytest.approx(printed[month][hspf_name], abs=0.0005 + 1e-9), (month, hspf_name)
     finally:
         m.finalize()
+
+
+def test_update_until_refuses_a_time_inside_a_step_before_running(config):
+    m = HspfBmi()
+    m.initialize(str(config()))
+    try:
+        with pytest.raises(ValueError, match="not at the end of an update"):
+            m.update_until(1.5 * 86400)
+        assert m.get_current_time() == 0.0
+        m.update_until(2 * 86400)
+        assert m.get_current_time() == 2 * 86400
+    finally:
+        m.finalize()

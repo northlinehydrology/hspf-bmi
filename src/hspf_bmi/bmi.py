@@ -349,11 +349,12 @@ class HspfBmi(Bmi):
         self._check_open()
         if time < self.get_current_time() - 1e-6 or time > self.get_end_time() + 1e-6:
             raise ValueError(f"time {time} is outside [{self.get_current_time()}, {self.get_end_time()}]")
+        # updates end at whole time steps from the start, and at the run's end; checked before running, since a
+        # run can't go back
+        if abs(time - self.get_end_time()) > 1e-6 and abs(time / self._step - round(time / self._step)) > 1e-9:
+            raise ValueError(f"time {time} is not at the end of an update (time_step {self._step:g} s)")
         while self.get_current_time() < time - 1e-6:
             self.update()
-        if abs(self.get_current_time() - time) > 1e-6:
-            raise ValueError(f"time {time} is not at the end of an update (time_step {self._step:g} s); the run "
-                             f"is now at {self.get_current_time():g}")
 
     def finalize(self) -> None:
         if self._engine is not None:
