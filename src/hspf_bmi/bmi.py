@@ -7,7 +7,8 @@ inspans) and lets HSPF go on. Nothing in HSPF is changed and nothing is restarte
 HSPF's unbroken results (docs/feasibility.md says where HSPF's own output depends on its inspan layout).
 
 The wrapper exposes the model as built. Its variables are the PERLND, IMPLND and RCHRES water states and fluxes the
-UCI's operations already compute; it adds no operations, connections or time series, and changes no tables.
+UCI's operations already compute, and the reach inflows the UCI already reads from a WDM file; it adds no operations,
+connections or time series, and changes no tables.
 """
 
 from __future__ import annotations
@@ -83,9 +84,16 @@ SPECS = [
     Spec("channel_water__precipitation_volume_flow_rate", "RCHRES", "PRSUPY", "volume_rate"),
     Spec("channel_water__evaporation_volume_flow_rate", "RCHRES", "VOLEV", "volume_rate"),
 ]
+# A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL) can be set: HSPF builds one time
+# series instruction for each such entry and applies its linear transform A*x + B to every value it reads; setting
+# A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
+BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_rate", True)
+# words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
+TS_VOLCOD, TS_LTRNFG, TS_A, TS_B = 3, 16, 135, 155
+TS_SVOL, TS_SNUM, TS_SMEMN, TS_TVOL, TS_TNUM, TS_TGRPN, TS_TMEMN = 201, 203, 206, 211, 213, 214, 216
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
          "flow": "m3 s-1"}
-GRIDS = ["PERLND", "IMPLND", "RCHRES"]
+GRIDS = ["PERLND", "IMPLND", "RCHRES"]  # and grid 3, the reach inflows that can be set, if the UCI has any
 FLUXES = {"depth_rate", "volume_rate", "flow"}  # NaN at time 0, before HSPF has computed a step
 
 
@@ -174,6 +182,46 @@ def read_uci(path: Path) -> dict:
             "outside": outside, "indelt": [int(x[1]) * 60 + int(x[2]) for x in indelt if x]}
 
 
+@dataclass(frozen=True)
+class Boundary:
+    """A reach inflow the UCI reads from a WDM file: one EXT SOURCES entry into ``RCHRES n INFLOW IVOL``, one point
+    of the inflow grid."""
+
+    reach: Operation
+    key: int  # HSPF's time series instruction for the entry
+    volume: str  # WDM1 to WDM4
+    dataset: int
+    member: str
+    original: tuple[int, int, int]  # the instruction's LTRNFG, A and B words as HSPF built them
+
+
+def _text(words: np.ndarray, first: int, n: int = 2) -> str:
+    """Characters HSPF keeps in instruction words first, first + 1, ... (A4 and A2, as in UPDMFT)."""
+    return words[first - 1 : first - 1 + n].astype("<i4").tobytes().decode("latin-1")[: 4 * n - 2].strip()
+
+
+def find_boundaries(engine: Engine) -> list[Boundary]:
+    """Every EXT SOURCES entry from a WDM file into a reach's INFLOW IVOL, in HSPF's order. HSPF's own special
+    actions find an entry's instruction the same way (UPDMFT): by its source and target names."""
+    found = []
+    for index, op in enumerate(engine.operations, start=1):  # an instruction names its target by this index
+        if op.optype != "RCHRES" or op.tsgkst <= 0:
+            continue
+        for key in range(op.tsgkst, op.tsgknd + 1):
+            w = engine.instruction(key)
+            volcod = int(w[TS_VOLCOD - 1])
+            if (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
+                    and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) == "INFLOW"
+                    and _text(w, TS_TMEMN) == "IVOL" and (volcod == 3 or volcod < 0)):
+                found.append(Boundary(op, key, _text(w, TS_SVOL), int(w[TS_SNUM - 1]), _text(w, TS_SMEMN),
+                                      (int(w[TS_LTRNFG - 1]), int(w[TS_A - 1]), int(w[TS_B - 1]))))
+    return found
+
+
+def _f4_bits(x: float) -> int:
+    return int(np.array([x], "<f4").view("<i4")[0])
+
+
 def _abandon(engine: Engine, run_dir: Path) -> None:
     """For an HspfBmi garbage-collected without finalize(): stop its HSPF and free its run folder."""
     engine.kill()
@@ -196,6 +244,10 @@ class HspfBmi(Bmi):
     Time is seconds since the UCI's START. Each ``update()`` lets HSPF run ``time_step`` seconds (HSPF's inspan is
     capped there) and stops it at the window's end. Grid 0 is the ingroup's PERLND segments, grid 1 its IMPLND
     segments, grid 2 its RCHRES reaches, each in the order HSPF runs them; ``object_ids(grid)`` gives their numbers.
+    Grid 3, if the UCI has any, is the reach inflows it reads from a WDM file, one point per EXT SOURCES entry
+    (``object_ids`` gives each one's reach, ``boundaries()`` its dataset): ``boundary_water__volume_flow_rate`` is
+    NaN while an entry gives its dataset's values, and a value set holds from the next update until set again (NaN
+    gives the dataset back).
     States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
     that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
     UUNITS).
@@ -206,6 +258,7 @@ class HspfBmi(Bmi):
         self._vars: dict[str, _Var] = {}
         self._grids: list[list[Operation]] = []
         self._pending: dict[str, np.ndarray] = {}
+        self._boundaries: list[Boundary] = []
         self._stale, self._eager = False, False
 
     # ---- setup
@@ -303,6 +356,20 @@ class HspfBmi(Bmi):
             factor = np.array([_factor(spec.kind, int(state[op][uu - 1]), self._engine.delt) for op in members])
             active = np.array([state[op][flag - 1] == 1 for op in members])
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active)
+        self._boundaries = find_boundaries(self._engine)
+        if self._boundaries:
+            reaches = [b.reach for b in self._boundaries]
+            uu = self._osv["RCHRES"]["UUNITS"]["word"]
+            factor = np.array([_factor("volume_rate", int(state[op][uu - 1]), self._engine.delt) for op in reaches])
+            self._grids.append(reaches)
+            self._vars[BOUNDARY.name] = _Var(BOUNDARY, len(self._grids) - 1, np.full(len(reaches), np.nan), reaches,
+                                             factor, np.ones(len(reaches), bool))
+
+    def boundaries(self) -> list[dict]:
+        """The reach inflows that can be set (grid 3), in the order of their values: each one's reach and the WDM
+        dataset its EXT SOURCES entry reads."""
+        return [{"reach": b.reach.optno, "volume": b.volume, "dataset": b.dataset, "member": b.member}
+                for b in self._boundaries]
 
     def _fresh(self) -> None:
         """Read HSPF's state if it has run since the last read. Reading is put off until a value is asked for, so
@@ -317,6 +384,8 @@ class HspfBmi(Bmi):
         state = self._engine.dump()
         at_start = self._engine.pause.time == self._start
         for var in self._vars.values():
+            if var.spec is BOUNDARY:  # set by the caller; not in the OSV
+                continue
             info = self._osv[var.spec.optype][var.spec.word]
             w = info["word"] - 1
             for i, op in enumerate(var.ops):
@@ -336,6 +405,9 @@ class HspfBmi(Bmi):
             self._fresh()
         for name, new in self._pending.items():
             var = self._vars[name]
+            if var.spec is BOUNDARY:
+                self._write_boundaries(var, new)
+                continue
             info = self._osv[var.spec.optype][var.spec.word]
             for i, op in enumerate(var.ops):
                 if not np.isfinite(new[i]) or new[i] == var.value[i]:
@@ -349,6 +421,19 @@ class HspfBmi(Bmi):
                 for word, bits in words:
                     self._engine.set_word(*op.address(word), bits)
         self._pending.clear()
+
+    def _write_boundaries(self, var: _Var, new: np.ndarray) -> None:
+        """Set reach inflows into their time series instructions, which HSPF reads again at the next inspan: A = 0
+        and B = the inflow in HSPF's units per interval, with the transform switched on (LTRNFG), or the words HSPF
+        built, for NaN."""
+        for i, b in enumerate(self._boundaries):
+            old, v = var.value[i], new[i]
+            if old == v or (np.isnan(old) and np.isnan(v)):
+                continue
+            words = b.original if np.isnan(v) else (1, _f4_bits(0.0), _f4_bits(v / var.factor[i]))
+            for word, bits in zip((TS_LTRNFG, TS_A, TS_B), words):
+                self._engine.set_instruction_word(b.key, word, bits)
+            var.value[i] = v
 
     # ---- running
 
@@ -483,6 +568,8 @@ class HspfBmi(Bmi):
             raise ValueError(f"{name} is an output only")
         inds = np.asarray(inds, dtype=int)
         src = np.broadcast_to(np.asarray(src, dtype=float), inds.shape)
+        if var.spec is BOUNDARY and np.any(src < 0):
+            raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach")
         off = [var.ops[i].optno for i, a in zip(inds, var.active[inds]) if not a]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")

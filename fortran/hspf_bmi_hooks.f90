@@ -25,14 +25,19 @@
 !                 operation's OSV, as HSPF keeps it: hour HR ends at MI = 60)
 ! In, while paused:
 !   go                     run to the next window boundary (after "done": exit)
-!   ops                    each operation in the ingroup: omcode optno osvkst osvknd
+!   ops                    each operation in the ingroup: omcode optno osvkst osvknd tsgkst tsgknd
 !   geti <rec> <off>       the INTEGER at OSVM(off, rec)
 !   getz <rec> <off>       the word at OSVM(off, rec), as 8 hex digits
 !   setz <rec> <off> <hex> set the word at OSVM(off, rec) from 8 hex digits
 !   dump <path>            every operation's OSV words, as a stream file
+!   tsi <key>              time series instruction <key> (TSGPM(:, key)): its 220 words, as 8 hex digits each
+!   tsetz <key> <w> <hex>  set word <w> of time series instruction <key> from 8 hex digits
 !
 ! A REAL travels as its bit pattern (getz/setz), so a value read and set back
-! is the same to the bit.
+! is the same to the bit. TSGET copies each instruction from TSGPM at every
+! inspan (GETTSI), so an instruction set at a pause is the one HSPF reads the
+! next window's input with; HSPF's own special actions change an input's MFACT
+! the same way (UPDMFT, Specact.FOR).
 module hspf_bmi_serve
   implicit none
   private
@@ -44,6 +49,10 @@ module hspf_bmi_serve
   common /cosvm/ osvm
   integer :: osupm(11, maxosp)
   common /cosupm/ osupm
+  ! HSPF's in-memory time series instructions (ctsgpm.inc): 220 words each, laid out as COMMON /SCRTCH/ (ctsin.inc)
+  integer, parameter :: maxtsf = 250000, tslen = 220
+  integer :: tsgpm(tslen, maxtsf)
+  common /ctsgpm/ tsgpm
 
   include 'hspf_bmi_dates.inc'
 
@@ -65,6 +74,11 @@ contains
     integer, intent(in) :: r, o
     inside = r >= 1 .and. r <= posvsz .and. o >= 1 .and. o <= 500
   end function inside
+
+  logical function inside_ts(key, w)
+    integer, intent(in) :: key, w
+    inside_ts = key >= 1 .and. key <= maxtsf .and. w >= 1 .and. w <= tslen
+  end function inside_ts
 
   ! announce a pause ("pause" or "done") and answer commands until "go"
   subroutine serve(what, fopkey, lopkey)
@@ -99,7 +113,8 @@ contains
         return
       case ('ops')
         do k = fopkey, lopkey
-          write (*, '(a,4i8)') '@hspfbmi op ', osupm(1, k), osupm(2, k), osupm(7, k), osupm(8, k)
+          write (*, '(a,6i8)') '@hspfbmi op ', osupm(1, k), osupm(2, k), osupm(7, k), osupm(8, k), &
+                               osupm(3, k), osupm(4, k)
         end do
         write (*, '(a)') '@hspfbmi end'
       case ('geti')
@@ -130,6 +145,28 @@ contains
           write (*, '(a)') '@hspfbmi ok'
         else
           write (*, '(a)') '@hspfbmi error bad_setz'
+        end if
+      case ('tsi')
+        read (line, *, iostat=ios) cmd, rec
+        if (ios == 0 .and. inside_ts(rec, 1)) then
+          write (*, '(a,220(1x,z8.8))') '@hspfbmi val', tsgpm(:, rec)
+        else
+          write (*, '(a)') '@hspfbmi error bad_address'
+        end if
+      case ('tsetz')
+        read (line, *, iostat=ios) cmd, rec, off
+        if (ios == 0 .and. inside_ts(rec, off)) then
+          path = adjustr(line)
+          k = len(path)
+          read (path(k - 7:k), '(z8)', iostat=ios) ival
+        else
+          ios = 1
+        end if
+        if (ios == 0) then
+          tsgpm(off, rec) = ival
+          write (*, '(a)') '@hspfbmi ok'
+        else
+          write (*, '(a)') '@hspfbmi error bad_tsetz'
         end if
       case ('dump')
         ! list-directed input stops at '/', so the path is the rest of the line

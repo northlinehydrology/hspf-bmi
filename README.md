@@ -88,6 +88,9 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   groundwater outflow, total outflow, deep percolation, potential and actual ET); IMPLND stores and fluxes; RCHRES
   volume, depth, outflow, inflow, precipitation and evaporation. Stores can be set; fluxes are outputs, each a mean
   over HSPF's last time step (a reach's outflow rate at the step's end has a name of its own).
+- **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`) can be set, so another
+  model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the inflow set from
+  the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
 - **Grids:** one per operation type, each operation a point, in the order HSPF runs them.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
@@ -124,7 +127,7 @@ a run clear of them:
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
 
-Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`,
+Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`, `tests/test_inflows.py`,
 `tests/test_run_folders.py`):
 
 - values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
@@ -132,6 +135,8 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
 - over each hourly step for four months of TEST10, every PERLND's, IMPLND's and reach's stores change by what its
   fluxes say, to single precision;
 - HSPF's internal units convert to SI exactly;
+- a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads
+  the entry's dataset; NaN gives the dataset back, and entries left alone change nothing, bit for bit;
 - a value set reaches HSPF's state bit for bit in HSPF's own type (REAL, and RCHRES's DOUBLE PRECISION volume), and
   HSPF computes from it;
 - writing every store back at every pause leaves TEST10's results unchanged, and the same test fails when one store
@@ -141,7 +146,7 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
 - each instance runs in a copy of its own, a run folder inside the model's folder is never copied into itself, and
   an instance dropped without `finalize` stops its HSPF.
 
-CSDMS's bmi-tester passes every stage (`tools/bmi_conformance.py`), and every variable name is checked against the
+CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows (`tools/bmi_conformance.py`), and every variable name is checked against the
 pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
 
 ## Build HSPF

@@ -9,11 +9,14 @@ hspf-bmi is a general wrapper. Coupled basin studies are one use of it; anyone d
 another. So it exposes what the UCI already has and builds nothing for a particular use:
 
 - **Variables are the water states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**
-  (`docs/standard-names.md`). Stores can be set; fluxes are outputs.
+  (`docs/standard-names.md`), and the reach inflows the UCI already reads from a WDM file. Stores and those inflows
+  can be set; fluxes are outputs.
 - **It adds no operations, connections, time series or tables, and changes no parameters.** If a coupling needs
-  something the UCI does not have (a reach inflow from another model, say), the user builds it into the UCI first.
-- **What it changes** is where HSPF's inspans end, and, when a value is set, that one word of the operation's state.
-  The user's folder is copied and never touched.
+  something the UCI does not have, the user builds it into the UCI first. For an inflow from another model, that is
+  an EXT SOURCES entry into the reach's `INFLOW IVOL` from any WDM dataset that covers the run, with a factor of 0 so
+  that as built it adds nothing ([Reach inflows](#reach-inflows)).
+- **What it changes** is where HSPF's inspans end and, when a value is set, that one word of the operation's state,
+  or for an inflow that entry's transform. The user's folder is copied and never touched.
 - **What it refuses** is a run that windows cannot pause together: more than one ingroup, operations listed outside
   an INGRP block (HSPF runs each in an ingroup of its own), or a time step that is not a whole number of the
   ingroup's step.
@@ -77,6 +80,36 @@ HSPF starts the next step from.
 `get_value_ptr` returns a read-only array the wrapper refreshes at each pause. HSPF's state lives in its own process,
 so writing through a pointer could not reach it, and is refused; a value set with `set_value` since the pause shows in
 `get_value`, not in that array.
+
+## Reach inflows
+
+Each EXT SOURCES entry from a WDM file (`WDM`, `WDM1` to `WDM4`) into a reach's `INFLOW IVOL` is an inflow that can be
+set, `boundary_water__volume_flow_rate` (m3 s-1). The inflows are grid 3, one point per entry in the order HSPF
+builds them; a model whose UCI has none has neither the variable nor the grid. `object_ids(3)` gives each entry's
+reach (a reach with two entries appears twice), and `boundaries()` gives each one's reach, WDM file, dataset and
+member.
+
+The value is NaN while an entry gives its dataset's values, as the UCI has it. A value set holds from the next update
+until it is set again, the same in every HSPF step; NaN gives the dataset back. An inflow cannot be negative: HSPF
+does not limit what an inflow takes out of a reach.
+
+HSPF builds a time series instruction for each entry and applies its linear transform, `A * x + B`, to each value it
+reads, where `A` is the entry's factor times HSPF's unit conversion. It copies each instruction from memory at every
+inspan. At the pause before the next update, the wrapper sets that entry's `A` to 0 and `B` to the inflow in HSPF's
+units for one step (ft3 for an English reach, m3 for a metric one), and switches the transform on (`LTRNFG`) where
+HSPF had left it off; NaN puts back the words HSPF built. HSPF's own special actions change an input's factor during
+a run the same way (`UPDMFT` in `Specact.FOR`). HSPF holds `B` in single precision, so the inflow HSPF adds is the
+value set to about one part in ten million. `tests/test_inflows.py` checks that the reach inflow HSPF computes (its
+`IVOL`, which HYDR adds to the reach) differs from TEST10's by exactly the value set, for an entry HSPF moves from its
+one read of an hourly dataset, one it reads on its own from a daily dataset, and one it built with the transform off.
+
+Left to the user:
+
+- An entry HSPF reads on its own (its dataset's time step differs from the run's) skips the transform where its
+  dataset has no value, so the dataset should cover the run.
+- A special action in the UCI that changes the same entry's factor would overwrite the inflow set. The wrapper does
+  not check for one.
+- Entries from sequential or HEC-DSS files are not inflows the wrapper can set.
 
 ## Cost of a pause
 

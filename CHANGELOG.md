@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reach inflows can be set. Each EXT SOURCES entry from a WDM file into a reach's `INFLOW IVOL` is a point of a new
+  grid 3, `boundary_water__volume_flow_rate` (m3 s-1): NaN while the entry gives its dataset's values, and a value
+  set holds from the next update until set again. The wrapper sets the entry's time series instruction (`A = 0`,
+  `B` = the inflow), which HSPF reads again at every inspan, as its own special actions do. `boundaries()` lists each
+  entry's reach and dataset.
+- bmi-tester runs on TEST10 with two such entries, so it covers the inflow grid too.
+
 - A reach's outflow, `channel_exit_water_x-section__volume_flow_rate`, is now HSPF's `ROVOL` over its last step, a
   mean like every other flux, so a reach's water balance closes. In 0.1.0 and 0.1.1 that name gave `RO`, the rate at
   the step's end, which is now `channel_exit_water_x-section__step-end_volume_flow_rate`.
