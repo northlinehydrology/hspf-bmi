@@ -558,7 +558,8 @@ class HspfBmi(Bmi):
             raise ValueError(f"{name} is an output only")
         inds = np.asarray(inds, dtype=int)
         src = np.broadcast_to(np.asarray(src, dtype=float), inds.shape)
-        off = [var.ops[i].optno for i, a in zip(inds, var.active[inds]) if not a]
+        # NaN, the value read there, is accepted where the section is off, and writes nothing
+        off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
             raise ValueError(f"{name}: its section is off for {var.spec.optype} {off}")
         self._fresh()

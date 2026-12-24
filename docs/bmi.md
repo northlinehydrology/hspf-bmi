@@ -70,7 +70,8 @@ its end, without pausing, so that its output files are complete.
   gives heat in J at HSPF's own 1000 kcal per degC m3 of water and 4186.8 J per kcal (the International Table
   calorie, which HSPF's BTU print factors match). Heat flows are W and the components W m-2, positive into the water.
 - **Sections that are off.** A variable is NaN for an operation whose section is off in its ACTIVITY table (the
-  model variable column of `docs/standard-names.md` names the section), and cannot be set there.
+  model variable column of `docs/standard-names.md` names the section), and cannot be set there: a finite value
+  set there is refused, and NaN, the value read there, is accepted and writes nothing.
 - **Undefined values.** HSPF gives an outflow temperature or concentration over an interval with no outflow its
   undefined value, -1.0E30 (`HPERGAS.FOR`, `HIMPGAS.FOR`); the wrapper gives NaN.
 
