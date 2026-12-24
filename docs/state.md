@@ -135,7 +135,9 @@ coupling that sets 100 values each day for 10 years writes at most 365,000 words
   model's folder. Folders hspf-bmi made are not the model's files: a run folder, and a state saved inside the
   model's folder, which is not copied into run folders either.
 - A save to a folder that exists, and a save or a load before `initialize` or after `finalize`.
-- A `written.bin` that is not the one saved with its `state.json`.
+- A `written.bin` that is not the one saved with its `state.json`, a `state.json` without one of its keys, and bytes
+  that are not `get_state`'s. `set_state` reads only the tar's `state/state.json` and `state/written.bin`, so
+  nothing else in the bytes is written anywhere. Each is a `ValueError`, as every refused state is.
 
 ## Platforms
 

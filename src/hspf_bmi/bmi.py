@@ -25,6 +25,7 @@ import tempfile
 import tomllib
 import warnings
 import weakref
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -48,6 +49,9 @@ RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m
 UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
 F4_MAX = float(np.finfo(np.float32).max)  # the largest REAL HSPF can hold
 STATE_FORMAT = "hspf-bmi state 1"  # save_state's folder (docs/state.md)
+# what a state.json holds besides its format and the hspf-bmi version that wrote it
+STATE_KEYS = ("hspf", "uci", "files", "time_step", "start", "pause", "time", "done", "words", "written", "pending",
+              "inflows")
 
 
 @dataclass(frozen=True)
@@ -930,6 +934,9 @@ class HspfBmi(Bmi):
             state = json.loads((src / "state.json").read_text())
             if not isinstance(state, dict) or state.get("format") != STATE_FORMAT:
                 raise ValueError(f"no {STATE_FORMAT!r}")
+            missing = [k for k in STATE_KEYS if k not in state]
+            if missing:
+                raise ValueError(f"state.json has no {', '.join(missing)}")
             written = np.fromfile(src / "written.bin", dtype="<i4")
         except (OSError, ValueError) as e:
             raise ValueError(f"{src} is not an hspf-bmi state: {e}") from None
@@ -962,11 +969,21 @@ class HspfBmi(Bmi):
             return buf.getvalue()
 
     def set_state(self, state: bytes) -> None:
-        """Replace this model's run with a state from get_state (as load_state)."""
+        """Replace this model's run with a state from get_state (as load_state). Only the tar's two files are read,
+        each into a folder of its own making, so nothing else in it is written anywhere."""
         with tempfile.TemporaryDirectory() as tmp:
-            with tarfile.open(fileobj=io.BytesIO(state), mode="r:gz") as tar:
-                tar.extractall(tmp, filter="data")
-            self.load_state(Path(tmp) / "state")
+            folder = Path(tmp) / "state"
+            folder.mkdir()
+            try:
+                with tarfile.open(fileobj=io.BytesIO(state), mode="r:gz") as tar:
+                    for name in ("state.json", "written.bin"):
+                        f = tar.extractfile(f"state/{name}")
+                        if f is None:
+                            raise KeyError(f"state/{name} is not a file")
+                        (folder / name).write_bytes(f.read())
+            except (tarfile.TarError, KeyError, OSError, EOFError, zlib.error) as e:
+                raise ValueError(f"the bytes are not an hspf-bmi state (get_state): {e}") from None
+            self.load_state(folder)
 
     def _build_digest(self) -> str:
         if self._build is None:
