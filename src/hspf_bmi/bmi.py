@@ -894,7 +894,8 @@ class HspfBmi(Bmi):
         HSPF then runs from START to the saved pause in the same windows, with the saved words written at the pauses
         they were written at and no other pause, so it writes its files up to there as the saved run did and carries
         on exactly as the saved run would have. That takes HSPF's own run time from START to the saved pause
-        (docs/state.md).
+        (docs/state.md). If HSPF fails while it repeats the run, the model is left finalized: the run it replaced is
+        gone by then.
         """
         self._check_open()
         src = Path(path).resolve()

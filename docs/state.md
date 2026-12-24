@@ -73,6 +73,9 @@ A folder with two files:
    as usual, and the wrapper checks that it is the saved pause.
 4. The values set since the saved pause and the inflows held are put back for the next update.
 
+If HSPF fails while it repeats the run, the model is left finalized, with no HSPF running: the run it replaced is
+gone by then. A `get_value_ptr` array held across a load shows the loaded run.
+
 A loaded run can be saved again. Its record holds the words it repeated, then the words written after.
 
 ## What is exact
