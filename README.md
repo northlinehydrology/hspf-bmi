@@ -11,7 +11,7 @@ states between windows and run it beside other models. Output stepped through th
 **hspf-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency, the U.S. Geological
 Survey or RESPEC.** It is named for HSPF so that people looking for that model can find it.
 
-**Status:** 0.1.0, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/)), alpha: the interface may
+**Status:** 0.1.1, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/)), alpha: the interface may
 still change. It works with HSPF 12.5 (RESPEC's tag 12.5.3.0), built by gfortran on Linux, macOS and Windows
 ([COMPATIBILITY.md](COMPATIBILITY.md)). What it has:
 

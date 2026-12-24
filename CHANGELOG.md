@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 (2026-12-24)
+
+- The source distribution holds only hspf-bmi's own files. 0.1.0's also held RESPEC's HSPF source (49.5 MB), from the
+  release build's `build/` folder: hatchling drops every `.gitignore` pattern when one matches the project's own
+  path, and an unanchored `work/` matched GitHub's runners. `.gitignore` and the sdist include list are anchored at
+  the project root, and CI and the release check that the sdist holds only files git tracks
+  (`tools/check_sdist.py`). The wheel and the code are unchanged.
+
 ## 0.1.0 (2026-12-24)
 
 First release, for HSPF 12.5 (RESPEC tag 12.5.3.0).
