@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Reach inflows can be set. Each EXT SOURCES entry from a WDM file into a reach's `INFLOW IVOL` is a point of a new
+  grid 3, `boundary_water__volume_flow_rate` (m3 s-1): NaN while the entry gives its dataset's values, and a value
+  set holds from the next update until set again. The wrapper sets the entry's time series instruction (`A = 0`,
+  `B` = the inflow), which HSPF reads again at every inspan, as its own special actions do. `boundaries()` lists each
+  entry's reach and dataset.
+- bmi-tester runs on TEST10 with two such entries, so it covers the inflow grid too.
+- `initialize` refuses windows that end inside a day where any PERLND but the last to run uses HSPF's IHM
+  lower-zone ET option (VLE 2 or 3), whose daily ratio HSPF keeps outside each PERLND's state.
+- `initialize` gives an `HspfWarning` when the run's first WDM read starts before its dataset's data, from a
+  dataset with a longer step than the run's: HSPF's WDM library places that read's values early, so a stepped run
+  differs from the unbroken one. The check reads the dataset's label, not its values, and leaves HSPF's results
+  alone.
+
+- A reach's outflow, `channel_exit_water_x-section__volume_flow_rate`, is now HSPF's `ROVOL` over its last step, a
+  mean like every other flux, so a reach's water balance closes. In 0.1.0 and 0.1.1 that name gave `RO`, the rate at
+  the step's end, which is now `channel_exit_water_x-section__step-end_volume_flow_rate`.
+- Tests, as in the other wrappers: water balances through the BMI (every PERLND, IMPLND and reach, each hourly step
+  for four months of TEST10, worst residual 7e-8 of the terms), exact unit conversions, the version in every file
+  that names it, and the examples.
+- `examples/daily.py`: TEST10 a day at a time, with water put into a lower zone on one day.
+- The three HSPF defects found in the feasibility work, as draft issues for RESPEC in `docs/`.
 - Water quality variables, 74 of them, each checked against what HSPF printed for TEST07 or TEST10
   (`tests/test_quality.py`):
   - PERLND soil temperatures (PSTEMP) and outflow temperatures and dissolved oxygen and carbon dioxide (PWTGAS);

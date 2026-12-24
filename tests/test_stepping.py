@@ -149,7 +149,7 @@ def test_reach_values_are_hspfs_own(native10, config):
     assert len(printed) == 12
     acft, ft, cfs = 43560 * 0.3048**3, 0.3048, 0.3048**3
     names = {"VOL": ("channel_water__volume", acft), "DEP": ("channel_water__depth", ft),
-             "RO": ("channel_exit_water_x-section__volume_flow_rate", cfs)}
+             "RO": ("channel_exit_water_x-section__step-end_volume_flow_rate", cfs)}
     m = HspfBmi()
     m.initialize(str(config()))
     try:
