@@ -8,7 +8,8 @@ so most names here are new: built by the rules, not on the registry. Seven of th
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES. A variable's value is NaN for an operation whose section (the model
-variable column names it) is off in its ACTIVITY table. Every input is also an output.
+variable column names it) is off in its ACTIVITY table, and where HSPF's own value is undefined (`docs/bmi.md`).
+Every input is also an output.
 
 - **status:** `registry` if the name is in the registry's `names.txt` at commit `7f971e5`
   (`tests/data/csdms_names.txt`), else `new`.

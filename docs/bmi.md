@@ -87,6 +87,26 @@ its end, without pausing, so that its output files are complete.
 - **Undefined values.** HSPF gives its undefined value, -1.0E30, to a land outflow's temperature or concentration
   over an interval with no outflow (`HPERGAS.FOR`, `HIMPGAS.FOR`) and to a reach's concentrations when it goes dry
   (`HRCHUT.FOR`, ADVECT); the wrapper gives NaN.
+- **Checked in English units only.** `tests/test_quality.py` checks every temperature, heat, sediment and dissolved
+  substance variable against what HSPF printed for TEST07 and TEST10, which are in English units. No standard model
+  runs these sections in metric units, so their metric factors, which are HSPF's own print factors, are not checked
+  against a printout.
+
+### Not yet exposed
+
+- **Constituents the UCI names.** RCHRES CONS and GQUAL, PERLND PQUAL and IMPLND IQUAL carry up to 10, 7, 10 and 10
+  constituents each, which the UCI names (CONID, GQID, QUALID) and gives units by name only (CONCID, QTYID, with a
+  factor CONV). A clean representation needs two things the wrapper does not yet have. Names: a variable for each
+  constituent name, built from that name (`channel_water_<name>__mass_concentration`), and NaN in an operation that
+  does not carry it; since one operation may hold a name in its third slot and another in its first, the variable
+  needs a word for each operation, not one for all. Units: HSPF never converts these, and the strings are free text
+  (lb, kg, "#" for bacteria counts), so SI values need a map from each constituent to its unit in the configuration
+  file, or the wrapper gives the UCI's own units and says so. Until that is settled they are left out.
+- **Others.** PERLND's total sediment outflow (SOSED, above); storages HSPF keeps as concentration times volume
+  (a reach's suspended sediment, dissolved oxygen, BOD and nutrients by mass), which are a variable times the reach's
+  volume; the process terms of each balance (reaeration, decay, benthal flux, nitrification, volatilization and
+  others); outflow through each exit of a reach with several; sediment-associated ammonium and phosphate, and
+  atmospheric deposition of nutrients; and the PLANK, PHCARB, MSTLAY, PEST, NITR, PHOS and TRACER sections.
 
 ## Setting values
 

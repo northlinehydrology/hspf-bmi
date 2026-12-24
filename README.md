@@ -83,10 +83,14 @@ time_step = 86400
 
 The wrapper exposes the model as built: it adds no operations, connections or time series and changes no tables.
 
-- **Variables** are the water states and fluxes of the ingroup's operations, in SI: PERLND stores (canopy, surface,
+- **Variables** are the states and fluxes of the ingroup's operations, in SI. Water: PERLND stores (canopy, surface,
   upper zone, interflow, lower zone, active groundwater) and fluxes (moisture supply, surface runoff, interflow,
   groundwater outflow, total outflow, deep percolation, potential and actual ET); IMPLND stores and fluxes; RCHRES
-  volume, depth, outflow, inflow, precipitation and evaporation. Stores can be set; fluxes are outputs.
+  volume, depth, outflow, inflow, precipitation and evaporation. Water quality: soil and outflow temperatures
+  (PSTEMP, PWTGAS, IWTGAS) and a reach's water temperature and heat balance (HTRCH); land sediment (SEDMNT, SOLIDS)
+  and a reach's sand, silt and clay (SEDTRN); dissolved oxygen and carbon dioxide in land outflows, and a reach's
+  dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores, a reach's water temperature and land
+  sediment storage can be set; fluxes are outputs.
 - **Grids:** one per operation type, each operation a point, in the order HSPF runs them.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
@@ -122,6 +126,9 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_run_folders.py`):
 
 - values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
   units, and a reach's volume, depth and outflow (TEST10);
+- every water quality variable equals what HSPF printed for it (`tests/test_quality.py`, TEST07 and TEST10 stepped
+  hourly): states at each month's and the year's end, and fluxes summed over each month and the year, to half a unit
+  of the last printed digit;
 - a value set reaches HSPF's state bit for bit in HSPF's own type (REAL, and RCHRES's DOUBLE PRECISION volume), and
   HSPF computes from it;
 - writing every store back at every pause leaves TEST10's results unchanged, and the same test fails when one store
