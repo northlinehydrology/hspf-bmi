@@ -172,8 +172,9 @@ would have. `get_state()` and `set_state(bytes)` do the same with the folder as 
 reach inflows held are saved with the run. The state is the run that reached the pause: a load runs HSPF from START
 to the saved pause again, in the same windows and with the same values set. That takes HSPF's own run time to there.
 A state is refused for another HSPF build, UCI, set of model files, time step or START. A save or a load is refused
-once a file in the model's folder has changed since `initialize`. `docs/state.md` gives the choice, the tests and
-the costs.
+once a file in the model's folder has changed since `initialize`; a state saved inside that folder is not one of its
+files, as a run folder is not. If HSPF fails while it repeats the run, the model is left finalized. `docs/state.md`
+gives the choice, the tests and the costs.
 
 ## Cost of a pause
 
