@@ -216,8 +216,8 @@ times as many and hourly windows 317 times as many. The stepping build answered 
 (`tools/check_stepping.py`'s `run_stepped`) took 39 s for the first year of `USVS.uci` at daily windows, against 31 s
 through `HspfBmi` and 16 s stock in the same session, so the wrapper adds nothing measurable to the run itself.
 
-Reading values is what the wrapper adds. Each read has HSPF write every operation's whole OSV to
-`.hspf-bmi-osv.bin` in the run folder, and the wrapper reads the file back:
+Reading values is what the wrapper adds. In 0.2.0 each read had HSPF write every operation's whole OSV to
+`.hspf-bmi-osv.bin` in the run folder, and the wrapper read the file back:
 
 | Model | OSV dump per read | Values asked for (26 variables) | Extra time per read |
 |---|---|---|---|
@@ -225,10 +225,11 @@ Reading values is what the wrapper adds. Each read has HSPF write every operatio
 | Salinas `LSVS.uci` | 18,598,880 bytes | 6,504 | 32 ms |
 | Ditch 1 | 3,387,136 bytes | 448 | 4.9 ms |
 
-The values asked for, as 8-byte floats, are 64 KB for `USVS.uci`: 0.27% of what each read copies. A 75-year daily
-run of the Salinas model that read every variable at every pause would write and read back 1.17 TB
-(27,394 pauses times 42.8 MB) and add about 31 minutes. Reading only the words asked for, as planned, removes nearly
-all of it.
+The values asked for, as 8-byte floats, are 64 KB for `USVS.uci`: 0.27% of what each read copied. A 75-year daily run of
+the Salinas model that read every variable at every pause would write and read back 1.17 TB (27,394 pauses times 42.8
+MB) and add about 31 minutes. Reading only the words asked for removes nearly all of it, and the wrapper now does
+(`gather`, [docs/bmi.md](bmi.md#cost-of-a-pause)): for `USVS.uci` a read writes 41.6 kB for 101 variables in 0.27 ms,
+where the dump took 24.3 ms in the same session.
 
 ## Repeating the check
 

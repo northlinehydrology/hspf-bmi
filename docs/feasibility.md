@@ -245,8 +245,8 @@ the hooks read it from there.
   run's first call (`FSTCAL`), which DURANL, ACIDPH, PUTTSS and PUTWDM read. TEST10 and WOUT10 at a 300-day window
   match the unbroken run, so no harm is shown, but no model that reads `FSTCAL` has been stepped that way. Daily
   windows are far narrower than any inspan.
-- Each read copies every operation's whole OSV through a file. Fine for daily reads of the standard models; reading
-  only the words the variables need would cut it for large models read often.
+- Each read copied every operation's whole OSV through a file. Fine for daily reads of the standard models, but
+  costly for large models read often; reads now write only the words the variables need (docs/bmi.md).
 - The upstream findings above are written up as draft issues for RESPEC, not filed:
   [WTGTVL placing a run's first read early](upstream-issue-wtgtvl-first-read.md),
   [the `SAVE LZRAT` local](upstream-issue-etlzon-lzrat.md), [the `PEADFG(J)` index](upstream-issue-hperpes-peadfg.md)

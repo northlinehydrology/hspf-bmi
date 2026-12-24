@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Reads cost less. At `initialize` HSPF is given the OSV addresses the variables use (a new hook command, `want`), and a
+  read has it write only those words (`gather`), where each read wrote the whole OSV: 42 kB in place of 24 MB on the
+  Salinas Valley model's upper half. Each variable is decoded only when it is asked for. TEST10 stepped hourly with a
+  read at every pause took 1.6 s for its year, against 9.9 s. Build HSPF again after upgrading (`hspf-bmi build`): the
+  build's format is now 3.
+
 ## 0.2.0 (2026-12-24)
 
 Changes that need something of the user:
