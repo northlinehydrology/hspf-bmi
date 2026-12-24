@@ -186,7 +186,8 @@ HSPF's include files (PERLND 84, IMPLND 84, RCHRES 83, COPY 18, PLTGEN 1053, DIS
   windows are far narrower than any inspan.
 - Each read copies every operation's whole OSV through a file. Fine for daily reads of the standard models; reading
   only the words the variables need would cut it for large models read often.
-- The upstream findings above (the GETWDM first-read shift, the `SAVE LZRAT` local, the `PEADFG(J)` index) are
-  written up as drafts for RESPEC, not sent.
+- The upstream findings above are written up as draft issues for RESPEC, not filed:
+  [the GETWDM first-read shift](upstream-issue-getwdm-first-inspan.md),
+  [the `SAVE LZRAT` local](upstream-issue-etlzon-lzrat.md) and [the `PEADFG(J)` index](upstream-issue-hperpes-peadfg.md).
 - `hspfbintoolbox` could not read either this build's or RESPEC's reference `.hbn` files, so `.hbn` files are
   compared record by record by `hspf_bmi.outputs`.
