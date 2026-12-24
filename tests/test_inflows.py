@@ -59,8 +59,9 @@ def values(m: HspfBmi, name: str) -> np.ndarray:
 
 def test_inflows_are_found(pair):
     bound, test = pair
-    assert bound.boundaries() == [{"reach": 1, "volume": "WDM1", "dataset": 39, "member": "PREC"},
-                                  {"reach": 4, "volume": "WDM1", "dataset": 140, "member": "CLND"}]
+    assert bound.boundaries() == [
+        {"kind": "inflow", "reach": 1, "volume": "WDM1", "dataset": 39, "member": "PREC"},
+        {"kind": "inflow", "reach": 4, "volume": "WDM1", "dataset": 140, "member": "CLND"}]
     grid = bound.get_var_grid(Q)
     assert grid == 3 and bound.object_ids(grid) == [1, 4] and bound.get_grid_size(grid) == 2
     assert Q in bound.get_input_var_names() and Q in bound.get_output_var_names()
@@ -122,7 +123,7 @@ def test_an_entry_into_extnl_ivol_is_an_inflow(config, tmp_path):
         models.append(m)
     ext, plain = models
     try:
-        assert ext.boundaries() == [{"reach": 4, "volume": "WDM1", "dataset": 39, "member": "PREC"}]
+        assert ext.boundaries() == [{"kind": "inflow", "reach": 4, "volume": "WDM1", "dataset": 39, "member": "PREC"}]
         r4 = plain.object_ids(plain.get_var_grid(IVOL)).index(4)
         ext.set_value(Q, np.array([0.5]))
         for _ in range(6):
