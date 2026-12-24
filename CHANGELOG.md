@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- START, END and INDELT are read from the columns HSPF reads them from, with HSPF's defaults for blank fields, so
+  any character may separate a date's fields. UCIs that write `2022 01  1  1  0` and `INDELT  1: 0`, as USGS's
+  Cameron County models do, were refused. An END of 00:00 is the end of that day, as HSPF takes it; it was read as
+  the day's start.
+
 ## 0.1.1 (2026-12-24)
 
 - The source distribution holds only hspf-bmi's own files. 0.1.0's also held RESPEC's HSPF source (49.5 MB), from the
