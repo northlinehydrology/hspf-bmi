@@ -463,3 +463,23 @@ def test_reach_oxygen_and_bod_are_hspfs_own(test10):
                 assert matches(value * LB, outflow(sub), TOTAL), (reach, period, c)
                 checked += 1
     assert checked == 2 * (13 + 4)
+
+
+def test_a_section_flag_of_2_is_on(prepared, tmp_path):
+    """OXFG and NUTFG are 2 for HSPF's low-water option, and the section runs (HRCH.FOR tests OXFG .GT. 0): its
+    variables have values, except where HSPF's own is undefined (reach 3 is empty after the first day)."""
+    shutil.copytree(prepared, tmp_path / "model")
+    uci = tmp_path / "model" / "TEST10.UCI"
+    text = uci.read_text()
+    old = "    1    5    1    1    1    1    1    1    1    1    1    1"
+    assert text.count(old) == 1
+    uci.write_text(text.replace(old, "    1    5    1    1    1    1    1    1    2    2    1    1"))
+    m = HspfBmi()
+    m.initialize(str(configure(tmp_path / "model", "TEST10.UCI", tmp_path / "run", 86400)))
+    try:
+        m.update()
+        volume = m.get_value("channel_water__volume", np.empty(5))
+        dox = m.get_value("channel_water_oxygen~dissolved__mass_concentration", np.empty(5))
+        assert (np.isfinite(dox) == (volume > 0)).all() and (volume > 0).sum() == 4
+    finally:
+        m.finalize()

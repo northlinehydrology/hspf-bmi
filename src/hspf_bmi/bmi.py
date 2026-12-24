@@ -430,8 +430,10 @@ class HspfBmi(Bmi):
             uu = words["UUNITS"]["word"]
             flags = [words[FLAGS[spec.flag_section]]["word"]] + ([words[spec.option]["word"]] if spec.option else [])
             factor = np.array([_factor(spec.kind, int(state[op][uu - 1]), self._engine.delt) for op in members])
-            # an option flag sits inside its section's part of the OSV, so it is read only if the section is on
-            active = np.array([all(f <= len(state[op]) and state[op][f - 1] == 1 for f in flags) for op in members])
+            # a section is on when its flag is above 0, as HSPF tests OXFG and NUTFG, which are 2 for their low-water
+            # option (HRCH.FOR, HRCHOXR.FOR); an option flag sits inside its section's part of the OSV, so it is read
+            # only if the section is on
+            active = np.array([all(f <= len(state[op]) and state[op][f - 1] > 0 for f in flags) for op in members])
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active)
 
     def _fresh(self) -> None:
