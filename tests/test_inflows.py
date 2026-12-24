@@ -134,6 +134,39 @@ def test_an_entry_into_extnl_ivol_is_an_inflow(config, tmp_path):
         plain.finalize()
 
 
+def test_no_inflow_into_a_reach_with_hydr_off(config, tmp_path):
+    """TEST09 with reach 4's HYDR off, its volume and outflow taken from reach 3 for ADCALC (HRCHUT.FOR, ADCALC): with
+    nothing in the reach reading IVOL, HSPF builds no instruction for an entry into it, so there is no inflow to set."""
+    config()  # the model folder
+    entry = "WDM     39 PREC     ENGLZERO       0.0SAME RCHRES   4     INFLOW IVOL\n"
+
+    def hydr_off(text: str) -> str:
+        shown = "HYDR   ROVOL          12.1      "  # reach 4's outflow in the display and plot: reach 3's instead
+        reps = [("    1    4    1\n  END ACTIVITY", "    1    3    1\n    4         0    1\n  END ACTIVITY"),
+                (f"RCHRES   4 {shown}DISPLY", f"RCHRES   3 {shown}DISPLY"),
+                (f"RCHRES   4 {shown}PLTGEN", f"RCHRES   3 {shown}PLTGEN"),
+                ("END NETWORK", "RCHRES   3 HYDR   VOL             1.       RCHRES   4     HYDR   VOL\n"
+                                "RCHRES   3 HYDR   O      1        1.       RCHRES   4     HYDR   O      1\n"
+                                "END NETWORK")]
+        for a, b in reps:
+            assert text.count(a) == 1, a
+            text = text.replace(a, b)
+        return text
+
+    uci = with_entries(tmp_path / "model", "HOFF09", entry, base="TEST09")
+    uci.write_text(hydr_off(uci.read_text()))
+    m = HspfBmi()
+    m.initialize(str(config(uci=uci.as_posix(), time_step=3600)))
+    try:
+        assert m.boundaries() == [] and Q not in m.get_input_var_names()
+        m.update()
+        vol = values(m, "channel_water__volume")
+        reaches = m.object_ids(m.get_var_grid("channel_water__volume"))
+        assert np.isnan(vol[reaches.index(4)]) and np.isfinite(vol[reaches.index(3)])  # reach 4's HYDR is off
+    finally:
+        m.finalize()
+
+
 def test_negative_inflow_is_refused(pair):
     bound, _ = pair
     with pytest.raises(ValueError, match="negative"):
