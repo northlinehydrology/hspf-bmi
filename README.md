@@ -118,8 +118,9 @@ stepping build writes what stock HSPF writes. Daily, every model matches except 
 depend on its inspan layout, in two places the note describes. The wrapper doesn't check for them yet; two rules keep
 a run clear of them:
 
-- an input dataset with no value at the run's first point is shifted one interval in HSPF's first inspan only, so
-  datasets should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
+- where the run's first WDM read starts before its dataset's data, at a longer step than the run's, HSPF's WDM
+  library places that read's values early, for longer in an unbroken run than in a stepped one, so that dataset
+  should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
 - the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than a day differ
   for it (TEST15 hourly). Daily windows, the default, do not.
 
