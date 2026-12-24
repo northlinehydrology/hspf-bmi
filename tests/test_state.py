@@ -396,5 +396,6 @@ def test_hspf_checks_a_replay(bound10, tmp_path):
     with pytest.raises(HspfError, match="bad_replay"):
         m._engine.replay(np.array([[1, 3, 1, 1, 0]]), 5)
     assert m.get_current_time() == 0
+    assert not (m._engine.run_dir / ".hspf-bmi-replay.bin").exists()
     m.update()
     m.finalize()

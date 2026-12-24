@@ -238,9 +238,11 @@ class Engine:
             raise HspfError(f"can't replay to pause {to} from pause {self.pauses}")
         path = self.run_dir / ".hspf-bmi-replay.bin"
         written.tofile(path)
-        self._send(f"replay {to} {path}")
-        self._read("ok")
-        path.unlink()
+        try:
+            self._send(f"replay {to} {path}")
+            self._read("ok")
+        finally:
+            path.unlink(missing_ok=True)
         self._written.frombytes(written.astype(np.intc).tobytes())
         if to > self.pauses:
             self._send("go")
