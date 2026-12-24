@@ -4,11 +4,12 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Seven of the 102 are on it.
+so most names here are new: built by the rules, not on the registry. Seven of the 103 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES; it has `boundary_water__volume_flow_rate` only if its UCI reads a
-reach inflow from a WDM file (`docs/bmi.md`). A variable's value is NaN for an operation whose section (the model
+reach inflow from a WDM file or has a reach outflow demand that can be set, and `diversion_water__volume_flow_rate`
+only if it has such a demand (`docs/bmi.md`). A variable's value is NaN for an operation whose section (the model
 variable column names it) is off in its ACTIVITY table, and where HSPF's own value is undefined (`docs/bmi.md`).
 Every input is also an output.
 
@@ -77,7 +78,8 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `channel_exit_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `ROVOL` | total outflow, all exits |
 | `channel_exit_water_x-section__step-end_volume_flow_rate` | out | m3 s-1 | new | `channel_exit_water_x-section__volume_flow_rate` | RCHRES HYDR `RO` | total outflow rate, all exits, at the end of the step |
 | `channel_entrance_water_x-section__volume_flow_rate` | out | m3 s-1 | registry | | RCHRES HYDR `IVOL` | inflow |
-| `boundary_water__volume_flow_rate` | in, out | m3 s-1 | new | `channel_entrance_water_x-section__volume_flow_rate` | not in the OSV: the `A` and `B` of the time series instruction for an EXT SOURCES entry from a WDM file into RCHRES INFLOW (or EXTNL) `IVOL` | the inflow an entry adds to its reach, constant over each following update; NaN while the entry gives its dataset's values |
+| `boundary_water__volume_flow_rate` | in, out | m3 s-1 | new | `channel_entrance_water_x-section__volume_flow_rate` | an inflow: not in the OSV, the `A` and `B` of the time series instruction for an EXT SOURCES entry from a WDM file into RCHRES INFLOW (or EXTNL) `IVOL`; a demand: RCHRES HYDR `OUTDGT`, in the OSV or through the instruction of an entry into EXTNL `OUTDGT` | the inflow an entry adds to its reach, or the flow a reach outflow demand asks for, constant over each following update; NaN while the UCI's values hold |
+| `diversion_water__volume_flow_rate` | out | m3 s-1 | new | `channel_exit_water_x-section__volume_flow_rate` | RCHRES HYDR `OVOL` of the demand's exits | the flow a reach outflow demand took, less than the demand when the reach runs dry; NaN at an inflow |
 | `channel_water__precipitation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `PRSUPY` | precipitation on the reach's surface |
 | `channel_water__evaporation_volume_flow_rate` | out | m3 s-1 | new | | RCHRES HYDR `VOLEV` | evaporation from the reach's surface |
 | `soil_layer~surface__temperature` | out | degC | new | `soil__temperature` | PERLND PSTEMP `SLTMP` | surface layer temperature |
