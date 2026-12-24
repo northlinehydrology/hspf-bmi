@@ -14,9 +14,14 @@ connections or time series, and changes no tables.
 from __future__ import annotations
 
 import calendar
+import hashlib
+import io
+import json
 import os
 import re
 import shutil
+import tarfile
+import tempfile
 import tomllib
 import warnings
 import weakref
@@ -42,6 +47,7 @@ KCAL = 4186.8  # J per kcal (International Table calorie, which HSPF's BTU print
 RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m3 (HRCHHTR.FOR, HTPRT)
 UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
 F4_MAX = float(np.finfo(np.float32).max)  # the largest REAL HSPF can hold
+STATE_FORMAT = "hspf-bmi state 1"  # save_state's folder (docs/state.md)
 
 
 @dataclass(frozen=True)
@@ -471,6 +477,38 @@ def _f4_bits(x: float) -> int:
     return int(np.array([x], "<f4").view("<i4")[0])
 
 
+def _model_files(model: Path, run_dir: Path, msg: Path) -> dict[str, Path]:
+    """The files initialize copies into the run folder, by their path there: the model's folder without the run
+    folder or any other folder hspf-bmi made (as _make_run_dir copies it), and HSPF's message file if the folder has
+    none."""
+    files = {}
+    for folder, dirs, names in os.walk(model, followlinks=True):
+        here = Path(folder)
+        dirs[:] = sorted(d for d in dirs if (here / d).resolve() != run_dir and not (here / d / MARKER).exists())
+        for name in sorted(names):
+            files[(here / name).relative_to(model).as_posix()] = here / name
+    if not (model / "hspfmsg.wdm").exists():
+        files["hspfmsg.wdm"] = msg
+    return files
+
+
+def _stats(files: dict[str, Path]) -> dict[str, tuple[int, int]]:
+    return {name: (p.stat().st_size, p.stat().st_mtime_ns) for name, p in files.items()}
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _hex(values: np.ndarray) -> list[str]:
+    """Floats as hexadecimal text, which reads back to the same bits (NaN as nan)."""
+    return [float(x).hex() for x in values]
+
+
 def _abandon(engine: Engine, run_dir: Path) -> None:
     """For an HspfBmi garbage-collected without finalize(): stop its HSPF and free its run folder."""
     engine.kill()
@@ -546,35 +584,17 @@ class HspfBmi(Bmi):
         if self._step <= 0 or (self._step / 60) % indelt:
             raise ValueError(f"time_step {self._step:g} s is not a whole number of the ingroup's INDELT "
                              f"({indelt} min)")
-        self._start, self._end = info["start"], info["end"]
-
-        run_dir = self._make_run_dir((here / cfg.get("run_dir", f"runs/{uci.stem.lower()}")).resolve(), uci.parent)
-        if not (run_dir / "hspfmsg.wdm").exists():
-            shutil.copy2(msg, run_dir / "hspfmsg.wdm")
-        self._run_dir = run_dir
+        self._start, self._end, self._indelt = info["start"], info["end"], indelt
+        self._uci, self._hspf, self._msg = uci, hspf, msg
+        self._run_dir_asked = (here / cfg.get("run_dir", f"runs/{uci.stem.lower()}")).resolve()
+        # the files the run starts from, by size and time, before HSPF runs: save_state and load_state check them
+        self._files = _stats(_model_files(uci.parent, self._run_dir_asked, msg))
+        self._digest: dict[str, str] | None = None
+        self._build: str | None = None  # the HSPF program's SHA-256
 
         self._osv = _osvmap(hspf)
-        engine = Engine(hspf, run_dir, uci.name, int(self._step // 60))
-        try:
-            if engine.delt != indelt:
-                raise HspfError(f"HSPF reports a {engine.delt}-minute step; the UCI says {indelt}")
-            if engine.pause.time != self._start:
-                raise HspfError(f"HSPF's first pause is at {engine.pause.time}, not START {self._start}")
-            split = ihm_split_by_windows(engine, self._osv, engine.dump(), self._step, self._start)
-            if split:
-                raise ValueError(f"PERLND {', '.join(map(str, split))} use HSPF's IHM lower-zone ET (VLE 2 or 3), "
-                                 "whose daily ratio HSPF keeps outside each segment's state: windows that end inside "
-                                 "a day would let another PERLND's ratio reach them "
-                                 "(docs/upstream-issue-etlzon-lzrat.md). Use a time_step of whole days, with START "
-                                 "at midnight")
-            first = first_wdm_read_misplaced(engine)
-        except BaseException:
-            engine.kill()
-            raise
+        engine, first = self._launch()
         self._engine = engine
-        _IN_USE.add(run_dir)
-        # an instance dropped without finalize() stops its HSPF and frees its folder
-        self._closer = weakref.finalize(self, _abandon, engine, run_dir)
         try:
             if first:
                 warnings.warn(f"{uci.name}: the run's first WDM read, {first[0]} dataset {first[1]}, starts before "
@@ -589,6 +609,43 @@ class HspfBmi(Bmi):
             self._engine = None
             raise
         self._stale, self._held = True, set()
+
+    def _launch(self) -> tuple[Engine, tuple[str, int] | None]:
+        """HSPF started in a fresh copy of the model's folder and checked at the run's start, before it computes
+        anything (initialize, and load_state for a run that has gone on). Returns the engine and the WDM read
+        first_wdm_read_misplaced finds, if any."""
+        run_dir = self._make_run_dir(self._run_dir_asked, self._uci.parent)
+        if not (run_dir / "hspfmsg.wdm").exists():
+            shutil.copy2(self._msg, run_dir / "hspfmsg.wdm")
+        self._run_dir = run_dir
+        engine = Engine(self._hspf, run_dir, self._uci.name, int(self._step // 60))
+        try:
+            if engine.delt != self._indelt:
+                raise HspfError(f"HSPF reports a {engine.delt}-minute step; the UCI says {self._indelt}")
+            if engine.pause.time != self._start:
+                raise HspfError(f"HSPF's first pause is at {engine.pause.time}, not START {self._start}")
+            split = ihm_split_by_windows(engine, self._osv, engine.dump(), self._step, self._start)
+            if split:
+                raise ValueError(f"PERLND {', '.join(map(str, split))} use HSPF's IHM lower-zone ET (VLE 2 or 3), "
+                                 "whose daily ratio HSPF keeps outside each segment's state: windows that end inside "
+                                 "a day would let another PERLND's ratio reach them "
+                                 "(docs/upstream-issue-etlzon-lzrat.md). Use a time_step of whole days, with START "
+                                 "at midnight")
+            first = first_wdm_read_misplaced(engine)
+        except BaseException:
+            engine.kill()
+            raise
+        _IN_USE.add(run_dir)
+        # an instance dropped without finalize() stops its HSPF and frees its folder
+        self._closer = weakref.finalize(self, _abandon, engine, run_dir)
+        return engine, first
+
+    def _stop(self) -> None:
+        """Stop HSPF where it is, without letting it finish its run, and free its folder."""
+        self._closer.detach()
+        self._engine.kill()
+        self._engine = None
+        _IN_USE.discard(self._run_dir)
 
     @staticmethod
     def _make_run_dir(run_dir: Path, model: Path) -> Path:
@@ -657,6 +714,7 @@ class HspfBmi(Bmi):
         flat = np.unique(np.concatenate([v.idx[v.active].ravel() for v in read] + [np.array([next(iter(
             self._engine.starts.values()))], dtype=np.intp)]))
         self._engine.want(flat)
+        self._flat = flat
         for v in read:
             v.idx = np.where(v.active[:, None], np.searchsorted(flat, v.idx), 0)
 
@@ -777,6 +835,150 @@ class HspfBmi(Bmi):
     def _check_open(self) -> None:
         if self._engine is None:
             raise RuntimeError("the model is not initialized, or has been finalized")
+
+    # ---- state: not part of BMI 2.0; the names follow the CSDMS proposal for get_state/set_state (bmi PR #112)
+
+    def save_state(self, path: str | os.PathLike) -> Path:
+        """Save the run's state at this pause to the folder ``path``; ``load_state`` carries on from it.
+
+        HSPF keeps its state in COMMON blocks and in the local variables of its routines, which keep their values
+        between calls, so the state is saved as the run that reached it: the words written into HSPF's memory at
+        each pause, by pause. With the same model files, time step and HSPF build they repeat the run exactly
+        (docs/state.md). The folder holds ``state.json`` (the model's files and the build by SHA-256, the time step,
+        the pause, and values set since the pause) and ``written.bin`` (the words). The run saved carries on
+        unchanged. Works on every platform.
+        """
+        from . import __version__
+
+        self._check_open()
+        out = Path(path).resolve()
+        if out.exists():
+            raise FileExistsError(f"{out} already exists")
+        written = self._engine.written()
+        state = {
+            "format": STATE_FORMAT,
+            "hspf_bmi": __version__,
+            "hspf": self._build_digest(),
+            "uci": self._uci.name,
+            "files": self._model_digest(),
+            "time_step": self._step,
+            "start": self._start.isoformat(),
+            "pause": self._engine.pauses,
+            "time": self.get_current_time(),
+            "done": self._engine.done,
+            "words": len(written),
+            "written": hashlib.sha256(written.tobytes()).hexdigest(),
+            "pending": {name: _hex(v) for name, v in self._pending.items()},
+            "inflows": _hex(self._vars[BOUNDARY.name].value) if BOUNDARY.name in self._vars else [],
+        }
+        out.mkdir(parents=True)
+        written.tofile(out / "written.bin")
+        (out / "state.json").write_text(json.dumps(state, indent=1) + "\n")
+        return out
+
+    def load_state(self, path: str | os.PathLike) -> None:
+        """Replace this model's run with the state saved in the folder ``path`` (save_state).
+
+        The model must be initialized from the same files (the UCI's folder, and HSPF's message file), with the same
+        time step and HSPF build, as the run that was saved; any other state is refused before the run is touched.
+        HSPF then runs from START to the saved pause in the same windows, with the saved words written at the pauses
+        they were written at and no other pause, so it writes its files up to there as the saved run did and carries
+        on exactly as the saved run would have. That takes HSPF's own run time from START to the saved pause
+        (docs/state.md).
+        """
+        self._check_open()
+        src = Path(path).resolve()
+        state, written = self._read_state(src)
+        engine = self._engine
+        if engine.pauses or len(engine.written()):  # this run has gone on: start it again
+            ops = engine.operations
+            self._stop()
+            engine, _ = self._launch()
+            self._engine = engine
+            try:
+                if engine.operations != ops:
+                    raise HspfError("HSPF started again with other operations")
+                engine.want(self._flat)
+            except BaseException:
+                self._stop()
+                raise
+        try:
+            engine.replay(written, state["pause"])
+            if self.get_current_time() != state["time"] or engine.done != state["done"]:
+                raise HspfError(f"the replayed run paused at {self.get_current_time():g} s, not at the saved "
+                                f"{state['time']:g} s")
+        except BaseException:
+            self._stop()
+            raise
+        self._pending = {name: np.array([float.fromhex(x) for x in v]) for name, v in state["pending"].items()}
+        if BOUNDARY.name in self._vars:
+            self._vars[BOUNDARY.name].value[:] = [float.fromhex(x) for x in state["inflows"]]
+        self._stale = True
+        for name in self._held:  # someone holds a get_value_ptr array: keep it current
+            self._value(self._vars[name])
+
+    def _read_state(self, src: Path) -> tuple[dict, np.ndarray]:
+        """A saved state, checked against this model: refused unless it was saved from the same files, time step
+        and HSPF build."""
+        try:
+            state = json.loads((src / "state.json").read_text())
+            if not isinstance(state, dict) or state.get("format") != STATE_FORMAT:
+                raise ValueError(f"no {STATE_FORMAT!r}")
+            written = np.fromfile(src / "written.bin", dtype="<i4")
+        except (OSError, ValueError) as e:
+            raise ValueError(f"{src} is not an hspf-bmi state: {e}") from None
+        if written.size != 5 * state["words"] or hashlib.sha256(written.tobytes()).hexdigest() != state["written"]:
+            raise ValueError(f"{src}: written.bin is not the one saved with its state.json")
+        if state["hspf"] != self._build_digest():
+            raise ValueError(f"{src} was saved by another HSPF build (SHA-256 {state['hspf'][:12]}..., this one "
+                             f"{self._build_digest()[:12]}...): a run is repeated exactly only by the same program")
+        if state["uci"] != self._uci.name:
+            raise ValueError(f"{src} is a state of {state['uci']}, not {self._uci.name}")
+        files = self._model_digest()
+        if state["files"] != files:
+            differ = sorted(n for n in set(files) | set(state["files"]) if files.get(n) != state["files"].get(n))
+            raise ValueError(f"{src} was saved from other model files: {', '.join(differ[:6])}"
+                             f"{' ...' if len(differ) > 6 else ''} differ from this model's")
+        if state["time_step"] != self._step:
+            raise ValueError(f"{src} was saved with a time_step of {state['time_step']:g} s, not "
+                             f"{self._step:g} s: HSPF's windows must be the same to repeat its run")
+        if datetime.fromisoformat(state["start"]) != self._start:
+            raise ValueError(f"{src} starts at {state['start']}, not {self._start.isoformat()}")
+        return state, written.reshape(-1, 5)
+
+    def get_state(self) -> bytes:
+        """The model's whole state as bytes (a gzipped tar of a save_state folder)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = self.save_state(Path(tmp) / "state")
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                tar.add(folder, arcname="state")
+            return buf.getvalue()
+
+    def set_state(self, state: bytes) -> None:
+        """Replace this model's run with a state from get_state (as load_state)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(fileobj=io.BytesIO(state), mode="r:gz") as tar:
+                tar.extractall(tmp, filter="data")
+            self.load_state(Path(tmp) / "state")
+
+    def _build_digest(self) -> str:
+        if self._build is None:
+            self._build = _sha256(self._hspf)
+        return self._build
+
+    def _model_digest(self) -> dict[str, str]:
+        """SHA-256 of each file the run started from, by its path in the run folder. Refused if any has changed
+        since initialize, when HSPF copied them: the run could not be repeated from them."""
+        files = _model_files(self._uci.parent, self._run_dir_asked, self._msg)
+        now = _stats(files)
+        if now != self._files:
+            changed = sorted(n for n in set(now) | set(self._files) if now.get(n) != self._files.get(n))
+            raise ValueError(f"the model's files have changed since initialize ({', '.join(changed[:6])}"
+                             f"{' ...' if len(changed) > 6 else ''}): its run can't be saved or loaded")
+        if self._digest is None:
+            self._digest = {name: _sha256(p) for name, p in files.items()}
+        return self._digest
 
     # ---- time
 
