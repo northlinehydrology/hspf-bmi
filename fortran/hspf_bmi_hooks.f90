@@ -72,14 +72,20 @@ contains
     integer, intent(in) :: fopkey, lopkey
     character(len=512) :: line, path
     character(len=8) :: cmd
-    integer :: rec, off, ios, k, ival, d(5), u
+    integer :: rec, off, ios, k, ival, d(5), u, j, w
 
     lastkeys = [fopkey, lopkey]
     ! the date the ingroup's first operation keeps in its OSV; date_word, from tools/osvmap.py, gives where each
     ! operation type keeps YR, MON, DAY, HR and MIN
+    ! (word w of an operation's OSV is word mod(w-1, 500)+1 of its record (w-1)/500 after the first)
     d = -1
     k = osupm(1, fopkey)
-    if (k >= 1 .and. k <= size(date_word)) d = osvm(date_word(k):date_word(k) + 4, osupm(7, fopkey))
+    if (k >= 1 .and. k <= size(date_word)) then
+      do j = 1, 5
+        w = date_word(k) + j - 1
+        d(j) = osvm(mod(w - 1, 500) + 1, osupm(7, fopkey) + (w - 1) / 500)
+      end do
+    end if
     write (*, '(a,a,1x,5i6,2i8)') '@hspfbmi ', what, d, fopkey, lopkey
     flush (6)
 
