@@ -92,9 +92,9 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores (all but the canopy), a reach's water
   temperature and land sediment storage can be set; fluxes are outputs, each a mean over HSPF's last time step (a
   reach's outflow rate at the step's end has a name of its own).
-- **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`) can be set, so another
-  model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the inflow set from
-  the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
+- **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`, or `EXTNL IVOL`) can be
+  set, so another model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the
+  inflow set from the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
 - **Grids:** one per operation type (0 PERLND, 1 IMPLND, 2 RCHRES), each operation a point, in the order HSPF runs
   them, and grid 3 for the reach inflows that can be set, when the UCI has any.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with

@@ -180,9 +180,9 @@ SPECS = [
       for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
                       ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
 ]
-# A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL) can be set: HSPF builds one time
-# series instruction for each such entry and applies its linear transform A*x + B to every value it reads; setting
-# A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
+# A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL, or EXTNL IVOL) can be set: HSPF
+# builds one time series instruction for each such entry and applies its linear transform A*x + B to every value it
+# reads; setting A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
 BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_rate", True)
 # words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
 TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 3, 4, 5, 16, 135, 155
@@ -373,8 +373,8 @@ def read_uci(path: Path) -> dict:
 
 @dataclass(frozen=True)
 class Boundary:
-    """A reach inflow the UCI reads from a WDM file: one EXT SOURCES entry into ``RCHRES n INFLOW IVOL``, one point
-    of the inflow grid."""
+    """A reach inflow the UCI reads from a WDM file: one EXT SOURCES entry into ``RCHRES n INFLOW IVOL`` (or EXTNL
+    IVOL), one point of the inflow grid."""
 
     reach: Operation
     key: int  # HSPF's time series instruction for the entry
@@ -390,8 +390,10 @@ def _text(words: np.ndarray, first: int, n: int = 2) -> str:
 
 
 def find_boundaries(engine: Engine) -> list[Boundary]:
-    """Every EXT SOURCES entry from a WDM file into a reach's INFLOW IVOL, in HSPF's order. HSPF's own special
-    actions find an entry's instruction the same way (UPDMFT): by its source and target names."""
+    """Every EXT SOURCES entry from a WDM file into a reach's INFLOW IVOL, in HSPF's order. HSPF's RCHRES EXTNL group
+    lists IVOL too, the same input (RCHRESTS.SEQ; the instruction writes the same row), so an entry into EXTNL IVOL is
+    one as well. HSPF's own special actions find an entry's instruction the same way (UPDMFT): by its source and
+    target names."""
     found = []
     for index, op in enumerate(engine.operations, start=1):  # an instruction names its target by this index
         if op.optype != "RCHRES" or op.tsgkst <= 0:
@@ -403,7 +405,7 @@ def find_boundaries(engine: Engine) -> list[Boundary]:
             if not _text(w, TS_SVOL):
                 unnamed.append(w)
             elif (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
-                    and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) == "INFLOW"
+                    and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) in ("INFLOW", "EXTNL")
                     and _text(w, TS_TMEMN) == "IVOL" and (volcod == 3 or volcod < 0)):
                 mine.append((Boundary(op, key, _text(w, TS_SVOL), int(w[TS_SNUM - 1]), _text(w, TS_SMEMN),
                                       (int(w[TS_LTRNFG - 1]), int(w[TS_A - 1]), int(w[TS_B - 1]))),

@@ -89,11 +89,12 @@ BOUND10_ENTRIES = ("WDM     39 PREC     ENGLZERO       0.0SAME RCHRES   1     IN
                    "WDM    140 CLND     ENGL           0.0DIV  RCHRES   4     INFLOW IVOL\n")
 
 
-def with_entries(folder: Path, name: str, entries: str = BOUND10_ENTRIES) -> Path:
-    """TEST10 with ``entries`` added to its EXT SOURCES block, as ``name``.UCI in folder (its output files named
-    after it)."""
-    text = (folder / "TEST10.UCI").read_text()
-    text = text.replace("END EXT SOURCES", entries + "END EXT SOURCES", 1).replace("test10.", f"{name.lower()}.")
+def with_entries(folder: Path, name: str, entries: str = BOUND10_ENTRIES, base: str = "TEST10") -> Path:
+    """``base`` (TEST10) with ``entries`` added to its EXT SOURCES block, as ``name``.UCI in folder (its output files
+    named after it)."""
+    text = (folder / f"{base}.UCI").read_text()
+    text = text.replace("END EXT SOURCES", entries + "END EXT SOURCES", 1).replace(f"{base.lower()}.",
+                                                                                   f"{name.lower()}.")
     (folder / f"{name}.UCI").write_text(text)
     return folder / f"{name}.UCI"
 

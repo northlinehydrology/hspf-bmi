@@ -108,6 +108,32 @@ def test_inflow_set_is_what_hspf_adds_to_the_reach(pair):
         assert close(b[r1], t[r1], 2.5)
 
 
+def test_an_entry_into_extnl_ivol_is_an_inflow(config, tmp_path):
+    """TEST09 writes its reach inflows as EXTNL IVOL. HSPF's RCHRES EXTNL group lists IVOL as well as INFLOW does
+    (RCHRESTS.SEQ), and the instruction writes the same row, so an entry written either way can be set."""
+    config()  # the model folder
+    entry = "WDM     39 PREC     ENGLZERO       0.0SAME RCHRES   4     EXTNL  IVOL\n"
+    models = []
+    for name, entries in (("EXTNL09", entry), ("PLAIN09", "")):
+        uci = with_entries(tmp_path / "model", name, entries, base="TEST09")
+        m = HspfBmi()
+        m.initialize(str(config(uci=uci.as_posix(), time_step=3600, run_dir=(tmp_path / name).as_posix())))
+        models.append(m)
+    ext, plain = models
+    try:
+        assert ext.boundaries() == [{"reach": 4, "volume": "WDM1", "dataset": 39, "member": "PREC"}]
+        r4 = plain.object_ids(plain.get_var_grid(IVOL)).index(4)
+        ext.set_value(Q, np.array([0.5]))
+        for _ in range(6):
+            ext.update()
+            plain.update()
+            b, t = values(ext, IVOL)[r4], values(plain, IVOL)[r4]
+            assert abs((b - t) - 0.5) <= 2**-22 * max(abs(b), 0.5) + 2**-23 * 0.5
+    finally:
+        ext.finalize()
+        plain.finalize()
+
+
 def test_negative_inflow_is_refused(pair):
     bound, _ = pair
     with pytest.raises(ValueError, match="negative"):

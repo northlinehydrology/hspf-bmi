@@ -133,12 +133,13 @@ so writing through a pointer could not reach it, and is refused; a value set wit
 ## Reach inflows
 
 Each EXT SOURCES entry from a WDM file (`WDM`, `WDM1` to `WDM4`) into a reach's `INFLOW IVOL` is an inflow that can be
-set, `boundary_water__volume_flow_rate` (m3 s-1). The inflows are grid 3, one point per entry in the order HSPF
-builds them; a model whose UCI has none has neither the variable nor the grid. `object_ids(3)` gives each entry's
-reach (a reach with two entries appears twice), and `boundaries()` gives each one's reach, WDM file, dataset and
-member. Two entries from the same dataset into the same reach are refused at `initialize`: HSPF keeps the names of
-only the last (`FINSTR` in `HRINTS.FOR`) and the others write the same row, so the entry to be set can't be told from
-them. An entry to be set needs a dataset of its own.
+set, `boundary_water__volume_flow_rate` (m3 s-1); so is an entry into its `EXTNL IVOL`, as TEST09 writes them, since
+HSPF's RCHRES `EXTNL` group lists the same input. The inflows are grid 3, one point per entry in the order HSPF builds
+them; a model whose UCI has none has neither the variable nor the grid. `object_ids(3)` gives each entry's reach (a
+reach with two entries appears twice), and `boundaries()` gives each one's reach, WDM file, dataset and member. Two
+entries from the same dataset into the same reach are refused at `initialize`: HSPF keeps the names of only the last
+(`FINSTR` in `HRINTS.FOR`) and the others write the same row, so the entry to be set can't be told from them. An entry
+to be set needs a dataset of its own.
 
 The value is NaN while an entry gives its dataset's values, as the UCI has it. A value set holds from the next update
 until it is set again, the same in every HSPF step; NaN gives the dataset back. An inflow cannot be negative: HSPF
