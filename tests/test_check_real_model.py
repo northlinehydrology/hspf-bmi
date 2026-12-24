@@ -6,6 +6,8 @@ import importlib.util
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
+
 from hspf_bmi.bmi import read_uci
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,3 +38,13 @@ def test_years_cut_the_run_to_that_many_years(tmp_path):
         raw = path.read_bytes()
         assert raw.count(b"\n") == raw.count(b"\r\n")  # the file's line ends kept
 
+
+def test_a_value_missing_in_one_file_is_not_within_tolerance():
+    dates = ["d1", "d2", "d3"]
+    entry = check.values_diff(dates, np.array([1.0, 2.0, np.nan]), np.array([1.0, 2.0 + 5e-9, 3.0]))
+    assert entry["one_missing"] == 1 and abs(entry["max_abs"] - 5e-9) < 1e-15
+    out = {"only_a": [], "only_b": [], "differ": {7: entry}}
+    assert not check.within_tolerance(out)
+    entry = check.values_diff(dates, np.array([1.0, 2.0, np.nan]), np.array([1.0, 2.0 + 5e-9, np.nan]))
+    assert entry["one_missing"] == 0
+    assert check.within_tolerance({"only_a": [], "only_b": [], "differ": {7: entry}})

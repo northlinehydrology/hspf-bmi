@@ -167,9 +167,30 @@ def compare(a: Path, b: Path) -> str:
     return v
 
 
+def values_diff(dates, xv: np.ndarray, yv: np.ndarray) -> dict:
+    """How two series of one dataset differ over the same dates: how many values one holds where the other has none,
+    and the largest absolute and relative difference and its date."""
+    entry = {"one_missing": int((np.isnan(xv) != np.isnan(yv)).sum())}
+    d = np.abs(xv - yv)
+    if len(d) == 0 or not np.isfinite(d).any():
+        return entry
+    i = int(np.nanargmax(d))
+    scale = max(float(np.nanmax(np.abs(xv))), 1e-30)
+    entry.update({"max_abs": float(d[i]), "max_rel_to_series_max": float(d[i] / scale), "at": str(dates[i]),
+                  "values": len(xv), "n_differ": int((d > 0).sum())})
+    return entry
+
+
+def within_tolerance(out: dict) -> bool:
+    """Every dataset in both files, and every value either holds in the other, within WDM's compression tolerance."""
+    return bool(out["differ"]) and not out["only_a"] and not out["only_b"] and all(
+        "max_abs" in d and d["max_abs"] <= 2 * WDM_TOLR and d.get("extra_missing", True) and not d["one_missing"]
+        for d in out["differ"].values())
+
+
 def wdm_diff(a: Path, b: Path) -> dict:
     """Dataset by dataset, how two WDM files differ: datasets in one only, and for each dataset in both whose dates
-    or values differ, its largest absolute and relative difference and the date of the largest."""
+    or values differ, how (values_diff)."""
     from wdmtoolbox import wdmtoolbox as w
 
     da, db = w.listdsns(str(a)), w.listdsns(str(b))
@@ -188,19 +209,9 @@ def wdm_diff(a: Path, b: Path) -> dict:
             extra = [x.drop(both), y.drop(both)]
             entry["extra_missing"] = all(bool(e.isna().all().all()) for e in extra)
             x, y = x.loc[both], y.loc[both]
-        xv, yv = x.values[:, 0].astype(float), y.values[:, 0].astype(float)
-        d = np.abs(xv - yv)
-        if len(d) == 0 or not np.isfinite(d).any():
-            out["differ"][dsn] = entry
-            continue
-        i = int(np.nanargmax(d))
-        scale = max(float(np.nanmax(np.abs(xv))), 1e-30)
-        entry.update({"max_abs": float(d[i]), "max_rel_to_series_max": float(d[i] / scale), "at": str(x.index[i]),
-                      "values": len(xv), "n_differ": int((d > 0).sum())})
+        entry.update(values_diff(x.index, x.values[:, 0].astype(float), y.values[:, 0].astype(float)))
         out["differ"][dsn] = entry
-    out["within_tolerance"] = bool(out["differ"]) and not out["only_a"] and not out["only_b"] and all(
-        "max_abs" in d and d["max_abs"] <= 2 * WDM_TOLR and d.get("extra_missing", True)
-        for d in out["differ"].values())
+    out["within_tolerance"] = within_tolerance(out)
     return out
 
 
