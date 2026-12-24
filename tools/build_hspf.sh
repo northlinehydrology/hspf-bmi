@@ -5,7 +5,8 @@
 #
 # Downloads RESPEC's HSPF source (github.com/respec/FORTRAN, tag 12.5.3.0), checks its SHA-256, and compiles
 # RESPEC's lib3.0 libraries as the Windows build does, choosing the gfortran / Unix variant of each
-# system-dependent file. Nothing in HSPF is changed. Writes:
+# system-dependent file. Nothing in HSPF is changed. Both programs link fortran/crintp.f, which defines COMMON
+# /CRINTP/ at the largest size RESPEC's include files declare it, so every linker gives it that size. Writes:
 #
 #   <build>/stock/hspf    HSPF's batch program (HSPFBAT.FOR with Hspsta.for), as RESPEC's batch build
 #   <build>/step/hspf     the same library objects, with HSPF_INI and EXT_UPDATE from fortran/hspf_bmi_hooks.f90
@@ -92,6 +93,9 @@ mkdir -p "$DRV"
 "$FC" "${FF[@]}" -I"$D" -c "$D/HSPFBAT.FOR" -o "$DRV/HSPFBAT.o"
 "$FC" "${FF[@]}" -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
 "$FC" "${FF[@]}" -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
+# COMMON /CRINTP/ defined at its largest size: Apple's linker would otherwise size it from one of RESPEC's smaller
+# declarations, and HSPF's time series linkage interpreter would write past its end (fortran/crintp.f)
+"$FC" "${FF[@]}" -I"$S/HSPF125" -c "$ROOT/fortran/crintp.f" -o "$DRV/crintp.o"
 "$PY" -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
 "$FC" "${FF[@]}" -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
 # where each operation type keeps its date, for the hooks; the OSV map from the same include files
@@ -102,9 +106,10 @@ mkdir -p "$DRV"
 A=()
 for d in $LIBS; do A+=("$B/obj/lib$d.a"); done
 # the libraries call each other in both directions: list them twice
-"$FC" -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
-"$FC" -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "${A[@]}" "${A[@]}" \
+"$FC" -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" "$DRV/crintp.o" "${A[@]}" "${A[@]}" \
   2>&1 | grep -v 'ld: warning' || true
+"$FC" -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" "$DRV/crintp.o" \
+  "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
 test -x "$B/stock/hspf$EXE" && test -x "$B/step/hspf$EXE"
 
 cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
