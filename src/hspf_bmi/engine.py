@@ -20,6 +20,8 @@ Protocol (each reply is one line starting ``@hspfbmi``):
     dump PATH         -> @hspfbmi ok (every operation's OSV to PATH)
     tsi KEY           -> @hspfbmi val XXXXXXXX ... (time series instruction KEY's 220 words)
     tsetz KEY W HEX   -> @hspfbmi ok (word W of instruction KEY)
+    wdmstart KEY      -> @hspfbmi val RETCOD Y M D H M S (WDATIM: the start of the data of the dataset instruction
+                         KEY reads from a WDM file)
     any error         -> @hspfbmi error WHAT
 
 Dates are HSPF's: hour 1-24 and minute 1-60, the end of the interval named (1976 12 31 24 60 is the end of 1976).
@@ -187,6 +189,14 @@ class Engine:
     def set_instruction_word(self, key: int, word: int, bits: int) -> None:
         self._send(f"tsetz {key} {word} {bits & 0xFFFFFFFF:08X}")
         self._read("ok")
+
+    def wdm_start(self, key: int) -> tuple[int, tuple[int, ...]]:
+        """For a time series instruction that reads a WDM file: the WDM library's return code (0: found) and the
+        start of its dataset's data, as year, month, day, hour, minute, second (hour 24 for the end of a day). It
+        reads the dataset's label, not its values, so HSPF's own reads are unchanged."""
+        self._send(f"wdmstart {key}")
+        w = self._read("val")
+        return int(w[1]), tuple(int(x) for x in w[2:8])
 
     def dump(self) -> dict[Operation, np.ndarray]:
         """Every operation's OSV now, as 32-bit words (index = OSV word - 1)."""

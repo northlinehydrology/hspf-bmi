@@ -19,10 +19,16 @@ another. So it exposes what the UCI already has and builds nothing for a particu
   or for an inflow that entry's transform. The user's folder is copied and never touched.
 - **What it refuses** is a run that windows cannot pause together: more than one ingroup, operations listed outside
   an INGRP block (HSPF runs each in an ingroup of its own), or a time step that is not a whole number of the
-  ingroup's step.
-- **What it leaves to the user** are the two places HSPF's own results depend on its inspan layout
-  (`docs/feasibility.md`): the run's first WDM read should start inside its dataset's data, and windows shorter
-  than a day differ for the IHM evapotranspiration option. The wrapper does not check either yet.
+  ingroup's step. It also refuses windows that end inside a day where any PERLND but the last to run uses the IHM
+  lower-zone ET option (PWAT-PARM1 VLE 2 or 3): HSPF keeps that option's daily ratio outside each PERLND's state, so
+  a later PERLND's ratio would reach an earlier one (`docs/upstream-issue-etlzon-lzrat.md`).
+- **What it warns about** is the other place HSPF's own results depend on its inspan layout
+  (`docs/feasibility.md`): the run's first WDM read starting before its dataset's data, from a dataset with a longer
+  step than the run's. HSPF's WDM library places that read's values early, for GETWDM's first 500 values unbroken
+  and for the first window stepped (`docs/upstream-issue-wtgtvl-first-read.md`). `initialize` gives an
+  `HspfWarning` naming the dataset. Starting the run a step later, or extending the dataset back a step, clears it.
+  The check asks the WDM library where the dataset starts without reading its values, which would change what
+  HSPF's own first read gets.
 
 ## Configuration
 

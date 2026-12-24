@@ -115,14 +115,15 @@ pauses, and HspfBmi at daily and hourly steps. Every file stock HSPF writes is c
 The models cover PERLND, IMPLND and RCHRES with snow, water, sediment, heat, pesticides, nutrients and plankton,
 utility operations, special actions, English and metric units, and 30-minute to daily steps. With no pauses, the
 stepping build writes what stock HSPF writes. Daily, every model matches except where HSPF's own results already
-depend on its inspan layout, in two places the note describes. The wrapper doesn't check for them yet; two rules keep
-a run clear of them:
+depend on its inspan layout, in two places the note describes. `initialize` checks for both:
 
 - where the run's first WDM read starts before its dataset's data, at a longer step than the run's, HSPF's WDM
-  library places that read's values early, for longer in an unbroken run than in a stepped one, so that dataset
-  should start before the run does (TEST05 and TEST11 differ; started a day later, they match);
-- the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than a day differ
-  for it (TEST15 hourly). Daily windows, the default, do not.
+  library places that read's values early, for longer in an unbroken run than in a stepped one. `initialize` warns
+  (`HspfWarning`); starting the run a step later clears it (TEST05 and TEST11 warn and differ; started a day later,
+  they match);
+- the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows that end inside a day
+  would carry one PERLND's ratio to another. `initialize` refuses them where a PERLND but the last uses the option
+  (TEST15 hourly). Daily windows, the default, are unaffected.
 
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
