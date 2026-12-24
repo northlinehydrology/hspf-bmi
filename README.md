@@ -1,6 +1,7 @@
 # hspf-bmi
 
 [![test](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/hspf-bmi/actions/workflows/test.yml)
+[![PyPI](https://img.shields.io/pypi/v/hspf-bmi)](https://pypi.org/project/hspf-bmi/)
 
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for HSPF, the Hydrological Simulation
 Program - FORTRAN. HSPF runs once, start to end, as it always does; the wrapper pauses it at the end of each window (a
@@ -10,9 +11,9 @@ states between windows and run it beside other models. Output stepped through th
 **hspf-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency, the U.S. Geological
 Survey or RESPEC.** It is named for HSPF so that people looking for that model can find it.
 
-**Status:** 0.1.0.dev0, pre-alpha, not yet released: the interface may still change. It works with HSPF 12.5
-(RESPEC's tag 12.5.3.0), built by gfortran on Linux, macOS and Windows ([COMPATIBILITY.md](COMPATIBILITY.md)). What
-it has:
+**Status:** 0.1.0, released 2026-12-24 ([PyPI](https://pypi.org/project/hspf-bmi/)), alpha: the interface may
+still change. It works with HSPF 12.5 (RESPEC's tag 12.5.3.0), built by gfortran on Linux, macOS and Windows
+([COMPATIBILITY.md](COMPATIBILITY.md)). What it has:
 
 - `HspfBmi`, a BMI 2.0 model in Python with seconds as its time unit (below, and [docs/bmi.md](docs/bmi.md));
 - the stepping build it runs on: RESPEC's HSPF libraries, unchanged, with hspf-bmi's main program and its versions
@@ -50,12 +51,12 @@ and a driver such as [Basin Ledger](https://github.com/northlinehydrology/basinl
 
 ## Use from Python
 
-hspf-bmi is not on PyPI yet. From a checkout:
-
 ```bash
-uv sync
-uv run hspf-bmi build    # downloads RESPEC's source, checks it and builds HSPF (needs bash, curl, tar, gfortran)
+pip install hspf-bmi    # or: uv add hspf-bmi
+hspf-bmi build          # downloads RESPEC's source, checks it and builds HSPF (needs bash, curl, tar, gfortran)
 ```
+
+From a checkout: `uv sync`, then `uv run hspf-bmi build`.
 
 ```python
 import numpy as np

@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-24)
 
-First version, for HSPF 12.5 (RESPEC tag 12.5.3.0).
+First release, for HSPF 12.5 (RESPEC tag 12.5.3.0).
 
 - `HspfBmi`, HSPF as a BMI 2.0 model in Python: one unbroken HSPF run paused at the end of each update. Variables
   are the PERLND, IMPLND and RCHRES water states and fluxes in SI units; stores can be set. Fluxes are NaN at time 0;
