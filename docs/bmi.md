@@ -1,0 +1,64 @@
+# The BMI
+
+`HspfBmi` is HSPF 12.5 under BMI 2.0. HSPF runs once, start to end, in its own process; each update lets it run one
+window and stops it at the window's end through HSPF's own external-coupling hooks (`docs/feasibility.md`).
+
+## The wrapper exposes the model as built
+
+hspf-bmi is a general wrapper. Coupled basin studies are one use of it; anyone driving HSPF from another program is
+another. So it exposes what the UCI already has and builds nothing for a particular use:
+
+- **Variables are the water states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**
+  (`docs/standard-names.md`). Stores can be set; fluxes are outputs.
+- **It adds no operations, connections, time series or tables, and changes no parameters.** If a coupling needs
+  something the UCI does not have (a reach inflow from another model, say), the user builds it into the UCI first.
+- **What it changes** is where HSPF's inspans end, and, when a value is set, that one word of the operation's state.
+  The user's folder is copied and never touched.
+- **What it refuses** is a run that windows cannot pause together: more than one ingroup, or a time step that is not
+  a whole number of the ingroup's step.
+
+## Configuration
+
+```toml
+uci = "model/TEST10.UCI"   # the UCI file, relative to this file; HSPF runs in a copy of its folder
+run_dir = "runs/test10"     # the working copy; default runs/<uci name> beside this file
+time_step = 86400           # seconds per update(): a whole number of the ingroup's INDELT (default one day)
+hspf = "build/step/hspf"    # the stepping build; default $HSPFBMI_HSPF, else build/step/hspf in this checkout
+message_file = "build/hspfmsg.wdm"  # HSPF's message file; default beside the build
+```
+
+`initialize` copies the UCI's folder into `run_dir` (a folder it made before is removed and made again; any other
+existing folder is refused) and copies HSPF's message file in if the folder has none. It starts HSPF there, which
+reads the UCI, opens its files and stops at the run's start, before computing anything. The variables are then those
+of the ingroup's operations.
+
+## Time
+
+Seconds since the UCI's START; the end is its END. `update()` runs one `time_step`; `update_until(t)` runs to a time
+that is the end of an update (or the run's end, which may end a shorter last window). After the last window HSPF has
+computed the whole run; `finalize` lets it close its files and exit. Calling `finalize` early also lets HSPF run to
+its end, without pausing, so that its output files are complete.
+
+## Values
+
+- **Grids.** Grid 0 holds the ingroup's PERLND operations, grid 1 its IMPLND operations, grid 2 its RCHRES
+  operations, each in the order HSPF runs them. They are `points` grids. HSPF's segments and reaches have no
+  coordinates, so x is each one's operation number and y is 0. `object_ids(grid)` gives the operation numbers.
+- **States** are the values at the pause. **Fluxes** are HSPF's totals over its last time step before the pause,
+  divided by that step: a mean rate over the step, not over the update. At time 0, before HSPF has computed a step,
+  fluxes are NaN.
+- **Units** are SI. HSPF keeps land water in inches in both unit systems, and RCHRES water in ft3, ft and ft3/s
+  (English) or m3, m and m3/s (metric); the wrapper converts by each operation's UUNITS.
+- **Sections that are off.** A variable is NaN for an operation whose section (PWATER, IWATER or HYDR) is off, and
+  cannot be set there.
+
+## Setting values
+
+A set value is written into the operation's OSV when HSPF goes on, before any operation copies its state in. Only
+values that changed since the pause are written, so setting back what `get_value` gave leaves HSPF's state bit for
+bit as it was. A set writes that one value. Values HSPF derives from it keep the values they had at the pause until
+HSPF next computes them: setting a reach's volume does not by itself change its depth, surface area or the outflow
+HSPF starts the next step from.
+
+`get_value_ptr` returns the array the wrapper refreshes at each pause; a value set since the pause shows in
+`get_value`, not in that array.
