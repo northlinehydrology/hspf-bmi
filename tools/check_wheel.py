@@ -7,11 +7,11 @@ against that.
 
 With --wheel it checks that wheel (the release's own, in the publish workflow) instead of building one.
 
-The tests (with tools/bmi_conformance.py, which one of them runs, and docs/standard-names.md, which they check) are
-copied to a folder outside the checkout and run there with the new environment's Python, so `import hspf_bmi` can
-only find the installed wheel. The build `hspf-bmi build` makes holds everything the tests read (stock HSPF, the
-stepping build, the message file, the OSV map and RESPEC's source with its test models), so the tests run on it
-alone. Prints the wheel's path.
+The tests (with tools/bmi_conformance.py and tools/check_real_model.py, which they run, and docs/standard-names.md,
+which they check) are copied to a folder outside the checkout and run there with the new environment's Python, so
+`import hspf_bmi` can only find the installed wheel. The build `hspf-bmi build` makes holds everything the tests read
+(stock HSPF, the stepping build, the message file, the OSV map and RESPEC's source with its test models), so the tests
+run on it alone. Prints the wheel's path.
 """
 
 from __future__ import annotations
@@ -77,7 +77,8 @@ def main(argv=None) -> int:
 
         shutil.copytree(ROOT / "tests", tmp / "tests", ignore=shutil.ignore_patterns("__pycache__"))
         (tmp / "tools").mkdir()
-        shutil.copy2(ROOT / "tools" / "bmi_conformance.py", tmp / "tools" / "bmi_conformance.py")
+        for tool in ("bmi_conformance.py", "check_real_model.py"):
+            shutil.copy2(ROOT / "tools" / tool, tmp / "tools" / tool)
         (tmp / "docs").mkdir()
         shutil.copy2(ROOT / "docs" / "standard-names.md", tmp / "docs" / "standard-names.md")
         r = subprocess.run([str(py), "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=tmp, env=env)
