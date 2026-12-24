@@ -292,3 +292,36 @@ def test_metric_values_are_hspfs_own(native, tmp_path):
                 assert mm == pytest.approx(printed[month][hspf_name], abs=0.0005 + 1e-9), (month, hspf_name)
     finally:
         m.finalize()
+
+
+def test_initialize_that_raises_leaves_no_hspf_running(standard_states, tmp_path, monkeypatch):
+    """TEST05's first-read warning made an error: initialize raises, its HSPF has exited and its run folder is free."""
+    import hspf_bmi.bmi as bmi
+
+    started = []
+
+    class Recorded(bmi.Engine):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(bmi, "Engine", Recorded)
+    folder = tmp_path / "model"
+    shutil.copytree(standard_states["05"], folder)
+    cfg = tmp_path / "test05.toml"
+    cfg.write_text(f'uci = "{(folder / "TEST05.UCI").as_posix()}"\nrun_dir = "{(tmp_path / "run").as_posix()}"\n'
+                   f'hspf = "{STEP.as_posix()}"\n')
+    m = HspfBmi()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HspfWarning)
+        with pytest.raises(HspfWarning):
+            m.initialize(str(cfg))
+    assert len(started) == 1 and started[0]._proc.poll() is not None
+    again = HspfBmi()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", HspfWarning)
+        again.initialize(str(cfg))
+    try:
+        assert not (tmp_path / "run-2").exists()  # the folder was freed, so it is used again
+    finally:
+        again.finalize()

@@ -538,17 +538,23 @@ class HspfBmi(Bmi):
         except BaseException:
             engine.kill()
             raise
-        if first:
-            warnings.warn(f"{uci.name}: the run's first WDM read, {first[0]} dataset {first[1]}, starts before the "
-                          "dataset's data and has a longer step than the run's. HSPF's WDM library places that "
-                          "read's values early (docs/upstream-issue-wtgtvl-first-read.md): unbroken, its first 500; "
-                          "stepped, the first window's, so this run differs from HSPF's unbroken run. Start the run "
-                          "a step later, or extend the dataset back a step", HspfWarning, stacklevel=2)
         self._engine = engine
         _IN_USE.add(run_dir)
         # an instance dropped without finalize() stops its HSPF and frees its folder
         self._closer = weakref.finalize(self, _abandon, engine, run_dir)
-        self._define()
+        try:
+            if first:
+                warnings.warn(f"{uci.name}: the run's first WDM read, {first[0]} dataset {first[1]}, starts before "
+                              "the dataset's data and has a longer step than the run's. HSPF's WDM library places "
+                              "that read's values early (docs/upstream-issue-wtgtvl-first-read.md): unbroken, its "
+                              "first 500; stepped, the first window's, so this run differs from HSPF's unbroken run. "
+                              "Start the run a step later, or extend the dataset back a step", HspfWarning,
+                              stacklevel=2)
+            self._define()
+        except BaseException:  # a warning made an error, or a build that doesn't fit: leave nothing running
+            self._closer()
+            self._engine = None
+            raise
         self._stale, self._eager = True, False
 
     @staticmethod
