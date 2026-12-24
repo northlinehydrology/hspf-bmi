@@ -23,8 +23,8 @@ so the test fails on any change, better or worse. The differences listed come fr
 
 - TEST05 and TEST11: the run's first WDM read starts before its dataset's data, from a dataset with a longer step
   than the run's, and HSPF's WDM library places that read's values early: unbroken, for GETWDM's first 500 values;
-  stepped, for the first window (docs/upstream-issue-wtgtvl-first-read.md). LATE05 and LATE11, the same models
-  started a day later, match.
+  stepped, for the first window (docs/upstream-issue-wtgtvl-first-read.md). HspfBmi warns for these two models and
+  no other. LATE05 and LATE11, the same models started a day later, match.
 - TEST07 and TEST08: which repeated warnings HSPF prints depends on the inspan; the results don't.
 - TEST15 hourly: the IHM evapotranspiration option keeps a saved local outside HSPF's state, so windows shorter than
   a day would differ; HspfBmi refuses them for this model. Daily windows match.
@@ -39,12 +39,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import warnings
 from pathlib import Path
 
 import pytest
 
 from hspf_bmi import HspfBmi
-from hspf_bmi.bmi import read_uci
+from hspf_bmi.bmi import HspfWarning, read_uci
 from hspf_bmi.outputs import compare_file
 
 from conftest import STEP, run_stock
@@ -118,16 +119,20 @@ def run_step0(folder: Path, uci: str) -> None:
     assert "@hspfbmi error" not in p.stdout, p.stdout[-2000:]
 
 
-def run_bmi(folder: Path, uci: str, run_dir: Path, step: int) -> None:
+def run_bmi(folder: Path, uci: str, run_dir: Path, step: int) -> list[str]:
+    """Run the model through HspfBmi in windows of `step` seconds; returns the HspfWarnings initialize gave."""
     cfg = folder.parent / f"{run_dir.name}.toml"
     cfg.write_text(f'uci = "{(folder / uci).as_posix()}"\nrun_dir = "{run_dir.as_posix()}"\n'
                    f'hspf = "{STEP.as_posix()}"\ntime_step = {step}\n')
     m = HspfBmi()
-    m.initialize(str(cfg))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", HspfWarning)
+        m.initialize(str(cfg))
     try:
         m.update_until(m.get_end_time())
     finally:
         m.finalize()
+    return [str(w.message) for w in caught if issubclass(w.category, HspfWarning)]
 
 
 @pytest.fixture(scope="module")
@@ -169,7 +174,11 @@ def test_standard_model(native, tmp_path, name, run):
             run_bmi(start, uci, folder, 3600)
         return
     else:
-        run_bmi(start, uci, folder, 86400 if run == "daily" else 3600)
+        warned = run_bmi(start, uci, folder, 86400 if run == "daily" else 3600)
+        if name in ("TEST05", "TEST11"):
+            assert len(warned) == 1 and "first WDM read, WDM1 dataset 39" in warned[0]
+        else:
+            assert warned == []
     result = {f: compare_file(out / f, folder / f) for f in written}
     # a WDM file's bytes match only when both runs stamp it in the same minute
     result = {f: S if c == "identical" and f.lower().endswith(".wdm") else c for f, c in result.items()}
@@ -197,6 +206,21 @@ def test_ihm_on_the_last_perlnd_alone_steps_hourly(standard_states, tmp_path):
     result = {f: compare_file(out / f, tmp_path / "run" / f) for f in written}
     assert "test15.out" in result
     assert {f: c for f, c in result.items() if c not in ("identical", R)} == {}
+
+
+def test_one_window_writes_what_stock_hspf_writes(standard_states, tmp_path):
+    """TEST05 through HspfBmi in one window as long as the run: what initialize asks HSPF at the first pause leaves
+    HSPF's results alone, so every file matches stock HSPF's unbroken run byte for byte. TEST05 is the model to try:
+    its first WDM read starts before its dataset's data, which HSPF's WDM library reads differently once anything has
+    read the file before it (docs/upstream-issue-wtgtvl-first-read.md)."""
+    start, uci = model_folder(standard_states, "TEST05", tmp_path / "start")
+    out = tmp_path / "native"
+    shutil.copytree(start, out)
+    run_stock(out, uci)
+    before = {p.name: p.read_bytes() for p in start.iterdir()}
+    written = [p.name for p in out.iterdir() if p.name != "error.fil" and before.get(p.name) != p.read_bytes()]
+    run_bmi(start, uci, tmp_path / "run", 366 * 86400)
+    assert {f: compare_file(out / f, tmp_path / "run" / f) for f in written} == {f: "identical" for f in written}
 
 
 def test_metric_values_are_hspfs_own(native, tmp_path):

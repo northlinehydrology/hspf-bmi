@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import tomllib
+import warnings
 import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -89,7 +90,8 @@ SPECS = [
 # A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
 BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_rate", True)
 # words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
-TS_VOLCOD, TS_LTRNFG, TS_A, TS_B = 3, 16, 135, 155
+TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 3, 4, 5, 16, 135, 155
+TS_INPDAT = 195
 TS_SVOL, TS_SNUM, TS_SMEMN, TS_TVOL, TS_TNUM, TS_TGRPN, TS_TMEMN = 201, 203, 206, 211, 213, 214, 216
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
          "flow": "m3 s-1"}
@@ -234,6 +236,40 @@ def ihm_split_by_windows(engine: Engine, osv: dict, state: dict, step_s: float, 
     return [op.optno for op in perlnds[:-1] if state[op][vle - 1] >= 2]
 
 
+class HspfWarning(UserWarning):
+    """A run HSPF itself treats differently when it is stepped."""
+
+
+def _when(d) -> datetime:
+    y, mo, day, h, mi, s = (int(x) for x in d)
+    return datetime(y, mo, day) + timedelta(hours=h, minutes=mi, seconds=s)
+
+
+def first_wdm_read_misplaced(engine: Engine) -> tuple[str, int] | None:
+    """The WDM file and dataset of the run's first WDM read, if HSPF's WDM library places that read's values early.
+
+    HSPF reads each input from one step before START. When a read starts before its dataset's data and the dataset's
+    step is longer than the run's, the WDM library's WTGTVL spreads the dataset's first value over the run's steps
+    from a position it takes from a date it keeps between reads. The run's first read has no earlier read to keep it
+    from, so the first value fills one step, not all of its own, and every later value of that read comes back early
+    (docs/upstream-issue-wtgtvl-first-read.md). HSPF reads in calls of up to 500 values: unbroken, the first 500 are
+    early; stepped, the first window's, so the two runs differ. The first read is the first instruction, in run
+    order, that reads a WDM file; its dataset's start is asked of the WDM library at the first pause without reading
+    any values (reading them would change what HSPF's own first read gets)."""
+    for op in engine.operations:
+        for key in range(op.tsgkst, op.tsgknd + 1) if op.tsgkst > 0 else ():
+            w = engine.instruction(key)
+            volcod = int(w[TS_VOLCOD - 1])
+            if -4 <= volcod < 0:
+                if int(w[TS_DELTAT - 1]) <= engine.delt:
+                    return None
+                ret, start = engine.wdm_start(key)
+                if ret == 0 and _when(start) > _when(w[TS_INPDAT - 1:TS_INPDAT + 5]):
+                    return f"WDM{-volcod}", int(w[TS_FILE - 1])
+                return None
+    return None
+
+
 def _f4_bits(x: float) -> int:
     return int(np.array([x], "<f4").view("<i4")[0])
 
@@ -328,9 +364,16 @@ class HspfBmi(Bmi):
                                  "a day would let another PERLND's ratio reach them "
                                  "(docs/upstream-issue-etlzon-lzrat.md). Use a time_step of whole days, with START "
                                  "at midnight")
+            first = first_wdm_read_misplaced(engine)
         except BaseException:
             engine.kill()
             raise
+        if first:
+            warnings.warn(f"{uci.name}: the run's first WDM read, {first[0]} dataset {first[1]}, starts before the "
+                          "dataset's data and has a longer step than the run's. HSPF's WDM library places that "
+                          "read's values early (docs/upstream-issue-wtgtvl-first-read.md): unbroken, its first 500; "
+                          "stepped, the first window's, so this run differs from HSPF's unbroken run. Start the run "
+                          "a step later, or extend the dataset back a step", HspfWarning, stacklevel=2)
         self._engine = engine
         _IN_USE.add(run_dir)
         # an instance dropped without finalize() stops its HSPF and frees its folder
