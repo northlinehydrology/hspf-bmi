@@ -77,7 +77,8 @@ SPECS = [
     # RCHRES, section HYDR
     Spec("channel_water__volume", "RCHRES", "VOL", "volume", True),
     Spec("channel_water__depth", "RCHRES", "DEP", "length"),
-    Spec("channel_exit_water_x-section__volume_flow_rate", "RCHRES", "RO", "flow"),
+    Spec("channel_exit_water_x-section__volume_flow_rate", "RCHRES", "ROVOL", "volume_rate"),
+    Spec("channel_exit_water_x-section__step-end_volume_flow_rate", "RCHRES", "RO", "flow"),
     Spec("channel_entrance_water_x-section__volume_flow_rate", "RCHRES", "IVOL", "volume_rate"),
     Spec("channel_water__precipitation_volume_flow_rate", "RCHRES", "PRSUPY", "volume_rate"),
     Spec("channel_water__evaporation_volume_flow_rate", "RCHRES", "VOLEV", "volume_rate"),
@@ -195,8 +196,8 @@ class HspfBmi(Bmi):
     Time is seconds since the UCI's START. Each ``update()`` lets HSPF run ``time_step`` seconds (HSPF's inspan is
     capped there) and stops it at the window's end. Grid 0 is the ingroup's PERLND segments, grid 1 its IMPLND
     segments, grid 2 its RCHRES reaches, each in the order HSPF runs them; ``object_ids(grid)`` gives their numbers.
-    States are values at the pause; fluxes are means over HSPF's last time step before it, except a reach's outflow,
-    HSPF's RO, the rate at that step's end. Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
+    States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
+    that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its
     UUNITS).
     """
 
