@@ -162,6 +162,15 @@ every input and setting it back at every pause leaves the run bit for bit as it 
 that changed). PERLND 1's stores at each month's end, read through the BMI in SI units and turned back into inches,
 equal what HSPF printed for that month. A daily run of TEST10 (366 pauses) takes under a second.
 
+`tests/test_standard_models.py` repeats the check above through `HspfBmi` rather than the bare stepping build: all 19
+models (TEST04 to TEST11 and TEST15, their LATE versions, WOUT10), stock, with no pauses, and through `HspfBmi` daily
+and hourly. Every file comes out as the table above says, and the test's own table holds it there. Running it found
+one wrapper fault, now fixed: the hooks read each pause's date at the word PERLND, IMPLND and RCHRES keep it, from the
+ingroup's first operation, and TEST04 (DISPLYs only) and TEST06 (MUTSIN and DURANL) start with utility operations,
+which keep their date elsewhere. `tools/osvmap.py` now finds the date word for all eleven operation types from
+HSPF's include files (PERLND 84, IMPLND 84, RCHRES 83, COPY 18, PLTGEN 1053, DISPLY 2455, DURANL 89, GENER 17, MUTSIN
+44, BMPRAC 70, REPORT 963), and the hooks read it from there.
+
 ## Open items
 
 - TEST13 and TEST16 loop in HSPF's special actions in this gfortran build, stock or stepping. Not yet diagnosed.
