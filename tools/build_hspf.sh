@@ -14,7 +14,8 @@
 #   <build>/osvmap.json   where each variable sits in an operation's OSV (tools/osvmap.py)
 #   <build>/BUILD.txt     source, checksum, compiler and flags
 #
-# Needs bash, curl, tar, python3 and gfortran.
+# Needs bash, curl, tar, Python 3 ($HSPFBMI_PYTHON, else python3 or python) and gfortran. On Windows, an MSYS2 or
+# Git bash with gfortran on the PATH; the programs are hspf.exe.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,6 +24,8 @@ TAG=12.5.3.0
 URL=https://codeload.github.com/respec/FORTRAN/tar.gz/refs/tags/$TAG
 SHA256=6963b1004576b39859a3dfcaf803302fd023cced10b00b3e15732c13309931c0
 FC=${FC:-gfortran}
+PY=${HSPFBMI_PYTHON:-$(command -v python3 || command -v python)}
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=.exe ;; *) EXE= ;; esac
 # -fno-automatic: HSPF is Fortran 77 written for compilers that keep local variables between calls.
 # No -std=legacy for the main program: under it gfortran's runtime ends an A-edit read into an INTEGER at a
 # comma, and HSPF reads format text from its message file that way (DISPLY tables). The one file that needs
@@ -36,7 +39,8 @@ if [ ! -f "$TGZ" ]; then
   curl -fsSL -o "$TGZ.part" "$URL"
   mv "$TGZ.part" "$TGZ"
 fi
-GOT=$(shasum -a 256 "$TGZ" 2>/dev/null | cut -d' ' -f1 || sha256sum "$TGZ" | cut -d' ' -f1)
+if command -v sha256sum >/dev/null; then GOT=$(sha256sum "$TGZ" | cut -d' ' -f1)
+else GOT=$(shasum -a 256 "$TGZ" | cut -d' ' -f1); fi
 if [ "$GOT" != "$SHA256" ]; then
   echo "checksum mismatch for $TGZ: $GOT (expected $SHA256)" >&2
   exit 1
@@ -81,20 +85,20 @@ mkdir -p "$DRV"
 $FC $FFLAGS -I"$D" -c "$D/HSPFBAT.FOR" -o "$DRV/HSPFBAT.o"
 $FC $FFLAGS -I"$D" -c "$D/Hspsta.for" -o "$DRV/Hspsta.o"
 $FC $FFLAGS -c "$ROOT/fortran/changedirqq.f90" -o "$DRV/changedirqq.o"
-python3 -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
+$PY -I "$ROOT/tools/strip_hooks.py" "$D/Hspsta.for" "$DRV/Hspsta_nohooks.for"
 $FC $FFLAGS -I"$D" -c "$DRV/Hspsta_nohooks.for" -o "$DRV/Hspsta_nohooks.o"
 # where each operation type keeps its date, for the hooks; the OSV map from the same include files
-python3 -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json" "$DRV/hspf_bmi_dates.inc"
+$PY -I "$ROOT/tools/osvmap.py" "$S/HSPF125" "$B/osvmap.json" "$DRV/hspf_bmi_dates.inc"
 $FC $FFLAGS -I"$DRV" -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
 $FC $FFLAGS -I"$DRV" -c "$ROOT/fortran/hspf_bmi_main.f90" -o "$DRV/hspf_bmi_main.o"
 
 A=""
 for d in $LIBS; do A="$A $B/obj/lib$d.a"; done
 # the libraries call each other in both directions: list them twice
-$FC -o "$B/stock/hspf" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" $A $A 2>&1 | grep -v 'ld: warning' || true
-$FC -o "$B/step/hspf" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" $A $A \
+$FC -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" $A $A 2>&1 | grep -v 'ld: warning' || true
+$FC -o "$B/step/hspf$EXE" "$DRV/hspf_bmi_main.o" "$DRV/Hspsta_nohooks.o" "$DRV/hspf_bmi_hooks.o" $A $A \
   2>&1 | grep -v 'ld: warning' || true
-test -x "$B/stock/hspf" && test -x "$B/step/hspf"
+test -x "$B/stock/hspf$EXE" && test -x "$B/step/hspf$EXE"
 
 cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
 
@@ -107,4 +111,4 @@ cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
   echo "platform: $(uname -sm)"
 } > "$B/BUILD.txt"
 cat "$B/BUILD.txt"
-echo "built $B/stock/hspf and $B/step/hspf"
+echo "built $B/stock/hspf$EXE and $B/step/hspf$EXE"

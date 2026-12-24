@@ -105,7 +105,7 @@ def offsets(inc_dir: pathlib.Path, inc: str, names: list[str]) -> dict[str, tupl
     with tempfile.TemporaryDirectory() as d:
         f = pathlib.Path(d, "osvmap.f")
         f.write_text("\n".join(src) + "\n")
-        exe = pathlib.Path(d, "osvmap")
+        exe = pathlib.Path(d, "osvmap.exe" if sys.platform == "win32" else "osvmap")
         subprocess.run(["gfortran", "-w", "-ffixed-line-length-none", "-fallow-argument-mismatch",
                         "-I", str(inc_dir), str(f), "-o", str(exe)], check=True)
         out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
