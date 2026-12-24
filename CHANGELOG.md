@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A reach's outflow, `channel_exit_water_x-section__volume_flow_rate`, is now HSPF's `ROVOL` over its last step, a
+  mean like every other flux, so a reach's water balance closes. In 0.1.0 and 0.1.1 that name gave `RO`, the rate at
+  the step's end, which is now `channel_exit_water_x-section__step-end_volume_flow_rate`.
+- Tests, as in the other wrappers: water balances through the BMI (every PERLND, IMPLND and reach, each hourly step
+  for four months of TEST10, worst residual 7e-8 of the terms), exact unit conversions, the version in every file
+  that names it, and the examples.
+- `examples/daily.py`: TEST10 a day at a time, with water put into a lower zone on one day.
+- The three HSPF defects found in the feasibility work, as draft issues for RESPEC in `docs/`.
+
 ## 0.1.1 (2026-12-24)
 
 - The source distribution holds only hspf-bmi's own files. 0.1.0's also held RESPEC's HSPF source (49.5 MB), from the
