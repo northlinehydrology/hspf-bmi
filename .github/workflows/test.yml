@@ -23,6 +23,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     name: HSPF 12.5 on ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +47,8 @@ jobs:
       - name: The package's tests
         env:
           HSPFBMI_REQUIRE: "1"
-        run: uv run --no-sync pytest -q -rs -p no:warnings
+        # a stuck test fails with its traceback after 10 minutes, and the run still reports every other test
+        run: uv run --no-sync pytest -q -rs -p no:warnings --timeout=600 --durations=10
       - name: hspf-bmi build
         env:
           HSPFBMI_HOME: ${{ runner.temp }}/hspf-bmi-home

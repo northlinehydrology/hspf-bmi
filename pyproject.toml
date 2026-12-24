@@ -32,7 +32,7 @@ Homepage = "https://github.com/northlinehydrology/hspf-bmi"
 Issues = "https://github.com/northlinehydrology/hspf-bmi/issues"
 
 [dependency-groups]
-dev = ["pytest>=7", "wdmtoolbox>=10", "bmi-tester[units]"]
+dev = ["pytest>=7", "pytest-timeout>=2", "wdmtoolbox>=10", "bmi-tester[units]"]
 
 [tool.uv.sources]
 # bmi-tester from CSDMS's main: 0.5.10, the latest release (June 2025), predates BMI 2.0's points grid type
