@@ -47,7 +47,10 @@ from pathlib import Path
 
 import numpy as np
 
+from datetime import timedelta
+
 from hspf_bmi import HspfBmi
+from hspf_bmi.bmi import read_uci
 from hspf_bmi.outputs import PAGE_FILES, compare_file, page_blocks
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,14 +72,25 @@ def clone(src: Path, dst: Path) -> None:
 
 
 def cut_years(uci: Path, years: int) -> None:
-    """Move END's year to START's plus `years`. HSPF reads GLOBAL's dates in fixed columns (HRINGEN.FOR, GLOBLK,
-    format (10X,I8,4(1X,I2),5X,I8,4(1X,I2))): START's year in columns 11-18, END's in 36-43."""
-    raw = uci.read_bytes()
-    lines = raw.split(b"\n")
+    """Move END to `years` years after START, written as the day before at 24:00 when that falls at midnight. HSPF
+    reads GLOBAL's dates in fixed columns (HRINGEN.FOR, GLOBLK, format (10X,I8,4(1X,I2),5X,I8,4(1X,I2))): END in
+    columns 36-55."""
+    start = read_uci(uci)["start"]
+    try:
+        end = start.replace(year=start.year + years)
+    except ValueError:  # February 29
+        end = start.replace(year=start.year + years, day=28)
+    if end.hour == 0 and end.minute == 0:
+        day = end - timedelta(days=1)
+        text = f"{day.year:8d}/{day.month:02d}/{day.day:02d} 24:00"
+    else:
+        text = f"{end.year:8d}/{end.month:02d}/{end.day:02d} {end.hour:02d}:{end.minute:02d}"
+    lines = uci.read_bytes().split(b"\n")
     for i, ln in enumerate(lines):
         if ln[2:7] == b"START" and b"***" not in ln:
-            start = int(ln[10:18])
-            lines[i] = ln[:35] + f"{start + years:8d}".encode() + ln[43:]
+            cr = b"\r" if ln.endswith(b"\r") else b""
+            ln = ln.rstrip(b"\r").ljust(55)
+            lines[i] = ln[:35] + text.encode() + ln[55:] + cr
             uci.write_bytes(b"\n".join(lines))
             return
     raise ValueError(f"no START line in {uci}")
