@@ -102,8 +102,9 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
 - **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, a time step that is not a
-  whole number of the ingroup's step, and windows that end inside a day where a PERLND but the last uses HSPF's IHM
-  ET option (below).
+  whole number of the ingroup's step, windows that end inside a day where a PERLND but the last uses HSPF's IHM ET
+  option (below), two EXT SOURCES entries from one WDM dataset into one reach's inflow, and a build made by an older
+  hspf-bmi.
 
 [examples/daily.py](examples/daily.py) steps RESPEC's TEST10 a day at a time and puts water into a lower zone on one
 day.
@@ -156,9 +157,11 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
   units, and a reach's volume, depth and outflow (TEST10);
 - over each hourly step for four months of TEST10, every PERLND's, IMPLND's and reach's stores change by what its
   fluxes say, to single precision;
-- HSPF's internal units convert to SI exactly;
-- a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads
-  the entry's dataset; NaN gives the dataset back, and entries left alone change nothing, bit for bit;
+- HSPF's internal units convert to SI exactly, for every kind in both unit systems, and agree with HSPF's own print
+  factors;
+- a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads the
+  entry's dataset and through daily windows as well as hourly; NaN gives the dataset back, and entries left alone change
+  nothing, bit for bit;
 - every water quality variable equals what HSPF printed for it (`tests/test_quality.py`, TEST07 and TEST10 stepped
   hourly): states at each month's and the year's end, and fluxes summed over each month and the year, to half a unit
   of the last printed digit;
@@ -198,7 +201,9 @@ The tests run RESPEC's standard test models from the downloaded source and skip 
 two minutes on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build
 directly over the same models at any window and writes a table of results. `tests/test_real_model.py` runs the first
 year of the Salinas Valley model, stock and stepped daily, when `HSPFBMI_SALINAS` names a folder holding it
-([docs/real-models.md](docs/real-models.md)); it takes about a minute and a half.
+([docs/real-models.md](docs/real-models.md)); it takes about a minute and a half. `tests/test_rules.py` checks the IHM
+window rule and the first-read check on stand-ins for HSPF, and `tests/test_check_real_model.py` the comparison
+tool's own logic; neither needs the build.
 
 ## Prior work
 
