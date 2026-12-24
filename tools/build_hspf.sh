@@ -66,7 +66,7 @@ for d in $LIBS; do
       *) if echo "$ex" | grep -qx "$lb"; then continue; fi ;;
     esac
     o="$B/obj/$d/${b%.*}.o"
-    inc="-I$S/$d -I$S/HSPF125 -I$S/ADWDM -I$S/UTIL -I$S/AIDE"
+    inc="-I$S/$d -I$S/HSPF125 -I$S/ADWDM -I$S/UTIL -I$S/AIDE -J $B/obj/$d"
     if ! $FC $FFLAGS $inc -c "$f" -o "$o" 2> "$o.err"; then
       # argument-shape mismatches gfortran accepts only under -std=legacy
       $FC $FFLAGS -std=legacy $inc -c "$f" -o "$o" 2> "$o.err"
