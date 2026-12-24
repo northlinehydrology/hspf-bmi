@@ -17,7 +17,7 @@ Checked Dec 24, 2026, on HSPF 12.5 built with gfortran on macOS 14 (Apple silico
 | SHA-256 | `6963b1004576b39859a3dfcaf803302fd023cced10b00b3e15732c13309931c0` |
 | HSPF version | 12.5 (`versn.inc`: "Version 12.5 January 2019") |
 | Compiler | GNU Fortran (Homebrew GCC 16.1.0) 16.1.0, `-O2 -fno-automatic -fallow-argument-mismatch -w` |
-| Libraries | RESPEC's `lib3.0/SRC`: HSPF125, HSPNODSS (no HEC-DSS), WDM, ADWDM, UTIL, AIDE, each with its `exclude.lis` |
+| Libraries | RESPEC's `lib3.0/SRC`: HSPF125, HSPNODSS (no HEC-DSS; HSPDSS and hec with `HSPFBMI_DSS=1`), WDM, ADWDM, UTIL, AIDE, each with its `exclude.lis` |
 | Main program | `f90apps/Hspf12.5Intel/src/HSPFBAT.FOR` with `Hspsta.for`, as RESPEC's batch build |
 | Also linked | `fortran/crintp.f`, which defines `COMMON /CRINTP/` at its largest size (below) |
 
@@ -34,7 +34,7 @@ breaks HSPF's DISPLY formats.
 
 RESPEC's standard tests (`test/hspf/standard/Base`, with Windows reference outputs) run in sequence, sharing one WDM
 file. TEST01-11, TEST13, TEST15 and TEST16 run to completion. TEST12 and TEST14 open HEC-DSS files, which this build
-leaves out, so HSPF stops before running either.
+leaves out, so HSPF stops before running either. With HEC-DSS (`HSPFBMI_DSS=1`) both run (docs/hecdss.md).
 
 Against the reference: TEST06's report is identical, and every `.ech` file but TEST07's, TEST08's and TEST10's is.
 Elsewhere the numbers differ in the last digits, as a different compiler and math library would make them: the
@@ -220,7 +220,7 @@ equal what HSPF printed for that month. A daily run of TEST10 (366 pauses) takes
 
 `tests/test_standard_models.py` repeats the check above through `HspfBmi` rather than the bare stepping build: all 23
 models (TEST04 to TEST11, TEST13, TEST15 and TEST16, their LATE versions, WOUT10), stock, with no pauses, and through
-`HspfBmi` daily and hourly. Every file comes out as
+`HspfBmi` daily and hourly. With HEC-DSS it adds TEST12, LATE12 and TEST14 (docs/hecdss.md). Every file comes out as
 the table above says, and the test's own table holds it there. Running it found one wrapper fault, now fixed: the
 hooks read each pause's date at the word PERLND, IMPLND and RCHRES keep it, from the ingroup's first operation, and
 TEST04 (DISPLYs only) and TEST06 (MUTSIN and DURANL) start with utility operations, which keep their date elsewhere.
@@ -230,7 +230,8 @@ the hooks read it from there.
 
 ## Open items
 
-- HEC-DSS is not built (TEST12, TEST14). DSS input and output would need RESPEC's DSS library or HEC's.
+- HEC-DSS is optional (`HSPFBMI_DSS=1`, docs/hecdss.md) and not yet the default. RESPEC's TEST12 and TEST10
+  reference echo files predate the PLANK table's last three fields.
 - The two user rules are not checked. `initialize` could warn when an input dataset starts at START (it needs the
   WDM file read) and refuse windows shorter than a day when a PERLND uses the IHM evapotranspiration option.
 - Windows wider than HSPF's inspan. When the window is wider than the INPAD's width, HSPF splits each window into

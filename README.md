@@ -96,13 +96,14 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
 
 A run paused every day gives HSPF's unbroken run ([docs/feasibility.md](docs/feasibility.md)).
 `tests/test_standard_models.py` runs RESPEC's own regression models (TEST04 to TEST11, TEST13, TEST15 and TEST16,
-each also started a day later, and TEST10 writing to its WDM file: 23 models) four ways: stock HSPF, the stepping
-build with no pauses, and HspfBmi at daily and hourly steps. Every file stock HSPF writes is compared:
+each also started a day later, and TEST10 writing to its WDM file: 23 models; with HEC-DSS, also TEST12, TEST12 a day
+later and TEST14) four ways: stock HSPF, the stepping build with no pauses, and HspfBmi at daily and hourly steps.
+Every file stock HSPF writes is compared:
 
 - time series files (DISPLY tables, PLTGEN plots) byte for byte;
 - printed reports and warnings page by page, and HBN binary output record by record, each byte for byte: HSPF writes
   them as it finishes each inspan, so pages and records for several operations can come out in another order;
-- WDM files by series, since stock HSPF stamps a WDM file's bytes with the time on every run.
+- WDM and DSS files by series, since stock HSPF stamps their bytes with the time on every run.
 
 The models cover PERLND, IMPLND and RCHRES with snow, water, sediment, heat, pesticides, nutrients and plankton,
 utility operations, special actions, English and metric units, and 30-minute to daily steps. With no pauses, the
@@ -116,7 +117,7 @@ a run clear of them:
   for it (TEST15 hourly). Daily windows, the default, do not.
 
 WDM files can also differ in storage alone: WDM stores a value within 1e-8 of the one before it in the same write as
-a repeat, and a stepped run writes in shorter pieces, so it keeps a few such values as computed (TEST16).
+a repeat, and a stepped run writes in shorter pieces, so it keeps a few such values as computed (TEST16, TEST12).
 
 TEST07 and TEST08 print a different set of repeated warnings when stepped; their results match. The test's table
 lists every file allowed to differ, so any other change fails it.
@@ -146,7 +147,8 @@ tools/build_hspf.sh      # or, from an installed package: hspf-bmi build
 The build needs bash, curl, tar, Python 3 and gfortran (GCC 13 in CI, 16 on macOS) and writes `build/` (not in the
 repository; `hspf-bmi build` writes the same to `HSPFBMI_HOME` or the platform's data folder): `stock/hspf`,
 `step/hspf`, HSPF's message file, the OSV map and RESPEC's source with its test models. On Windows it runs in an MSYS2
-or Git bash with gfortran on the PATH. HEC-DSS is not built.
+or Git bash with gfortran on the PATH. HEC-DSS is left out unless `HSPFBMI_DSS=1` is set; then both programs read
+and write DSS files through the HEC-DSS library in RESPEC's source ([docs/hecdss.md](docs/hecdss.md)).
 
 ## Tests
 
