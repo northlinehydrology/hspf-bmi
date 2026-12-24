@@ -206,13 +206,19 @@ def test_standard_model(native, tmp_path, name, run):
             assert len(warned) == 1 and "first WDM read, WDM1 dataset 39" in warned[0]
         else:
             assert warned == []
+    assert compared(out, folder, written, start / uci) == expected
+
+
+def compared(out: Path, folder: Path, written: list[str], uci: Path) -> dict[str, str]:
+    """Each file in `written` that is not the same in `folder` as in `out`, and how it compares. A DSS file is
+    compared by its series, and a WDM or DSS file whose bytes match is "same series": its bytes match only when both
+    runs stamp it at the same time."""
     result = {f: compare_file(out / f, folder / f) for f in written}
     for f in written:
         if f.lower().endswith(".dss") and result[f] == "differs":
-            result[f] = S if dss_series(out / f, start / uci) == dss_series(folder / f, start / uci) else "differs"
-    # a WDM or DSS file's bytes match only when both runs stamp it at the same time
+            result[f] = S if dss_series(out / f, uci) == dss_series(folder / f, uci) else "differs"
     result = {f: S if c == "identical" and f.lower().endswith((".wdm", ".dss")) else c for f, c in result.items()}
-    assert {f: c for f, c in result.items() if c != "identical"} == expected
+    return {f: c for f, c in result.items() if c != "identical"}
 
 
 def test_ihm_on_the_last_perlnd_alone_steps_hourly(standard_states, tmp_path):
