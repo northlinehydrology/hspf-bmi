@@ -5,8 +5,12 @@
 First version, for HSPF 12.5 (RESPEC tag 12.5.3.0).
 
 - `HspfBmi`, HSPF as a BMI 2.0 model in Python: one unbroken HSPF run paused at the end of each update. Variables
-  are the PERLND, IMPLND and RCHRES water states and fluxes in SI units; stores can be set. A UCI with more than one
-  ingroup, and a time step that is not a whole number of the ingroup's INDELT, are refused.
+  are the PERLND, IMPLND and RCHRES water states and fluxes in SI units; stores can be set. Fluxes are NaN at time 0;
+  a reach's outflow is HSPF's rate at the end of its last step. A UCI with more than one ingroup or with operations
+  outside an INGRP block, and a time step that is not a whole number of the ingroup's INDELT, are refused.
+- Each instance runs in a copy of the model's folder of its own (a sibling when another live instance runs in the
+  folder asked for), and an instance dropped without `finalize` stops its HSPF. HSPF's state is read only when a
+  value is asked for, and `get_value_ptr` arrays are read-only.
 - The stepping build: RESPEC's HSPF libraries, unchanged, linked with hspf-bmi's main program and its own versions
   of HSPF's coupling hooks `HSPF_INI` and `EXT_UPDATE` (`fortran/`), which pause HSPF at each window and answer
   commands over standard input and output. Without a window it writes what stock HSPF writes.
@@ -16,8 +20,9 @@ First version, for HSPF 12.5 (RESPEC tag 12.5.3.0).
   (`HSPFBMI_HOME`); `tools/build_hspf.sh` does the same in a checkout. Runs on Linux, macOS and Windows bash.
 - Tests: RESPEC's standard models (TEST04 to TEST11 and TEST15, the same started a day later, and TEST10 writing to
   its WDM file) stock and through HspfBmi at daily and hourly steps, every output file compared with stock HSPF's
-  against a table of the differences HSPF's own inspan dependence causes; TEST10 values against HSPF's printout; a
-  set value reaching HSPF; CSDMS's bmi-tester, every stage.
+  against a table of the differences HSPF's own inspan dependence causes; values against HSPF's printed reports
+  (PERLND in English and metric units, RCHRES); set values reaching HSPF's state bit for bit; CSDMS's bmi-tester,
+  every stage; every variable name against the pinned CSDMS Standard Names registry.
 - Feasibility note (docs/feasibility.md): options for stepping HSPF, the check over the standard tests, and the two
   places HSPF's results already depend on its inspan layout.
 - CI on Linux, macOS and Windows; a release workflow that checks the wheel alone on each and publishes to PyPI by
