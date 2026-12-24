@@ -120,7 +120,7 @@ def offsets(inc_dir: pathlib.Path, inc: str, names: list[str]) -> dict[str, tupl
 
 # The build's format, which HspfBmi checks (hspf_bmi.bmi.BUILD_FORMAT, the same number), so that a build made by an
 # older hspf-bmi is made again rather than misread. Raise both when the hooks' commands or this map's contents change.
-FORMAT = 3
+FORMAT = 4
 
 
 def main() -> None:

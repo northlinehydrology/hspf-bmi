@@ -164,6 +164,17 @@ Left to the user:
   not check for one.
 - Entries from sequential or HEC-DSS files are not inflows the wrapper can set.
 
+## Saving and loading
+
+`save_state(path)` saves the run at a pause to a folder and returns its path. `load_state(path)` replaces the run of
+an `HspfBmi` initialized from the same model with the saved one. The loaded run carries on exactly as the saved run
+would have. `get_state()` and `set_state(bytes)` do the same with the folder as bytes. Values set since the pause and
+reach inflows held are saved with the run. The state is the run that reached the pause: a load runs HSPF from START
+to the saved pause again, in the same windows and with the same values set. That takes HSPF's own run time to there.
+A state is refused for another HSPF build, UCI, set of model files, time step or START. A save or a load is refused
+once a file in the model's folder has changed since `initialize`. `docs/state.md` gives the choice, the tests and
+the costs.
+
 ## Cost of a pause
 
 The wrapper reads HSPF's state only when a value is asked for: a run stepped with nothing read writes nothing at its

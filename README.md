@@ -105,6 +105,10 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   whole number of the ingroup's step, windows that end inside a day where a PERLND but the last uses HSPF's IHM ET
   option (below), two EXT SOURCES entries from one WDM dataset into one reach's inflow, and a build made by an older
   hspf-bmi.
+- **Saving and loading:** `save_state(path)` saves the run at a pause. `load_state(path)` carries on from it in
+  another `HspfBmi` (`get_state()` and `set_state(bytes)` do the same as bytes). A warm-up can be run once and each
+  scenario started from it. The loaded run writes what the saved run would have, byte for byte. A load runs HSPF
+  again from START to the saved pause and takes HSPF's own run time to there ([docs/state.md](docs/state.md)).
 
 [examples/daily.py](examples/daily.py) steps RESPEC's TEST10 a day at a time and puts water into a lower zone on one
 day.
@@ -151,7 +155,7 @@ file: over the 75 years, one hourly value moved by the tolerance changes two of 
 Cameron County UCI runs as published.
 
 Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`, `tests/test_inflows.py`,
-`tests/test_run_folders.py`):
+`tests/test_run_folders.py`, `tests/test_state.py`):
 
 - values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
   units, and a reach's volume, depth and outflow (TEST10);
@@ -172,7 +176,10 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
 - fluxes are NaN before the first step, `update_until` refuses a time inside a step before running, and
   `get_value_ptr` arrays are read-only and current;
 - each instance runs in a copy of its own, a run folder inside the model's folder is never copied into itself, and
-  an instance dropped without `finalize` stops its HSPF.
+  an instance dropped without `finalize` stops its HSPF;
+- a run saved at a pause, loaded into a new instance and run to the end writes the saved run's files byte for byte
+  (WDM and DSS files by series) and reads its values bit for bit: every standard model daily and hourly, saves at
+  the run's start and end, values set before the save, and scenarios started from one saved warm-up.
 
 CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows (`tools/bmi_conformance.py`), and every
 variable name is checked against the pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
@@ -196,14 +203,14 @@ build fails if the linker leaves any of HSPF's COMMON blocks short (`tools/check
 uv run pytest
 ```
 
-The tests run RESPEC's standard test models from the downloaded source and skip without the build
-(`HSPFBMI_BUILD` points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about
-two minutes on an Apple M-series Mac. `uv run python -I tools/check_stepping.py --late` runs the stepping build
-directly over the same models at any window and writes a table of results. `tests/test_real_model.py` runs the first
-year of the Salinas Valley model, stock and stepped daily, when `HSPFBMI_SALINAS` names a folder holding it
-([docs/real-models.md](docs/real-models.md)); it takes about a minute and a half. `tests/test_rules.py` checks the IHM
-window rule and the first-read check on stand-ins for HSPF, and `tests/test_check_real_model.py` the comparison
-tool's own logic; neither needs the build.
+The tests run RESPEC's standard test models from the downloaded source and skip without the build (`HSPFBMI_BUILD`
+points to another one; `HSPFBMI_REQUIRE=1` makes them fail instead). The whole suite takes about six minutes on an Apple
+M-series Mac; the longest part is `tests/test_state.py`, which saves and loads every standard model daily and hourly.
+`uv run python -I tools/check_stepping.py --late` runs the stepping build directly over the same models at any window
+and writes a table of results. `tests/test_real_model.py` runs the first year of the Salinas Valley model, stock and
+stepped daily, when `HSPFBMI_SALINAS` names a folder holding it ([docs/real-models.md](docs/real-models.md)); it takes
+about a minute and a half. `tests/test_rules.py` checks the IHM window rule and the first-read check on stand-ins for
+HSPF, and `tests/test_check_real_model.py` the comparison tool's own logic; neither needs the build.
 
 ## Prior work
 
