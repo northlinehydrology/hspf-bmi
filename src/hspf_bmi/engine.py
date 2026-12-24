@@ -85,12 +85,16 @@ class Engine:
         self.delt: int | None = None  # the ingroup's time step, minutes
         self.pause: Pause | None = None
         self.returncode: int | None = None
-        first = self._read("ingroup", "pause", "done")
-        if first[0] == "ingroup":
-            self.delt = int(first[1])
-            first = self._read("pause", "done")
-        self.pause = self._pause(first)
-        self.operations = self._ops()
+        try:
+            first = self._read("ingroup", "pause", "done")
+            if first[0] == "ingroup":
+                self.delt = int(first[1])
+                first = self._read("pause", "done")
+            self.pause = self._pause(first)
+            self.operations = self._ops()
+        except BaseException:
+            self.kill()  # no paused HSPF left behind without a handle
+            raise
 
     # ---- lines from HSPF
 
@@ -182,6 +186,19 @@ class Engine:
             out[op] = raw[i + 4 : i + 4 + n].copy()
             i += 4 + n
         return out
+
+    def kill(self) -> None:
+        """Stop HSPF at once, without letting it finish its run (for a run that is being abandoned)."""
+        if self._proc.poll() is None:
+            self._proc.kill()  # this run's own process, by its PID
+        self._proc.wait()
+        for f in (self._proc.stdin, self._proc.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
+        self.returncode = self._proc.returncode
+        self._log.close()
 
     def close(self, timeout: float | None = None) -> int:
         """Let HSPF run to its end and exit (closing stdin answers every later pause with "go"), so it finishes

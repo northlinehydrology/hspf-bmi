@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import tomllib
+import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -26,8 +27,10 @@ from bmipy import Bmi
 from .build import find_executable
 from .engine import Engine, HspfError, Operation
 
-ROOT = Path(__file__).resolve().parents[2]
 MARKER = ".hspf-bmi"
+# run folders of live HspfBmi instances in this process: a second instance on the same folder gets a sibling
+# (run-2, run-3, ...) rather than deleting files the first one's HSPF has open
+_IN_USE: set[Path] = set()
 IN = 0.0254  # m per inch
 FT = 0.3048
 CFS = FT**3  # m3 per ft3
@@ -159,6 +162,12 @@ def read_uci(path: Path) -> dict:
             "indelt": [int(x[1]) * 60 + int(x[2]) for x in indelt if x]}
 
 
+def _abandon(engine: Engine, run_dir: Path) -> None:
+    """For an HspfBmi garbage-collected without finalize(): stop its HSPF and free its run folder."""
+    engine.kill()
+    _IN_USE.discard(run_dir)
+
+
 @dataclass
 class _Var:
     spec: Spec
@@ -214,25 +223,53 @@ class HspfBmi(Bmi):
                              f"({indelt} min)")
         self._start, self._end = info["start"], info["end"]
 
-        run_dir = (here / cfg.get("run_dir", f"runs/{uci.stem.lower()}")).resolve()
-        if run_dir.exists():
-            if not (run_dir / MARKER).exists():
-                raise FileExistsError(f"{run_dir} exists and hspf-bmi did not make it")
-            shutil.rmtree(run_dir)
-        shutil.copytree(uci.parent, run_dir)
-        (run_dir / MARKER).write_text(f"copied from {uci.parent}\n")
+        run_dir = self._make_run_dir((here / cfg.get("run_dir", f"runs/{uci.stem.lower()}")).resolve(), uci.parent)
         if not (run_dir / "hspfmsg.wdm").exists():
             shutil.copy2(msg, run_dir / "hspfmsg.wdm")
         self._run_dir = run_dir
 
         self._osv = _osvmap(hspf)
-        self._engine = Engine(hspf, run_dir, uci.name, int(self._step // 60))
-        if self._engine.delt != indelt:
-            raise HspfError(f"HSPF reports a {self._engine.delt}-minute step; the UCI says {indelt}")
-        if self._engine.pause.time != self._start:
-            raise HspfError(f"HSPF's first pause is at {self._engine.pause.time}, not START {self._start}")
+        engine = Engine(hspf, run_dir, uci.name, int(self._step // 60))
+        try:
+            if engine.delt != indelt:
+                raise HspfError(f"HSPF reports a {engine.delt}-minute step; the UCI says {indelt}")
+            if engine.pause.time != self._start:
+                raise HspfError(f"HSPF's first pause is at {engine.pause.time}, not START {self._start}")
+        except BaseException:
+            engine.kill()
+            raise
+        self._engine = engine
+        _IN_USE.add(run_dir)
+        # an instance dropped without finalize() stops its HSPF and frees its folder
+        self._closer = weakref.finalize(self, _abandon, engine, run_dir)
         self._define()
         self._read()
+
+    @staticmethod
+    def _make_run_dir(run_dir: Path, model: Path) -> Path:
+        """A fresh copy of the model's folder for HSPF to run in. A folder hspf-bmi made before is emptied and used
+        again unless a live instance in this process runs there, when a sibling (run-2, run-3, ...) is used instead;
+        any other existing folder is refused. The copy leaves out the run folder itself and any other folder
+        hspf-bmi made, so a run folder inside the model's folder is not copied into itself."""
+        base, n = run_dir, 1
+        while run_dir in _IN_USE:
+            n += 1
+            run_dir = base.with_name(f"{base.name}-{n}")
+        if run_dir.exists():
+            if not (run_dir / MARKER).exists():
+                raise FileExistsError(f"{run_dir} exists and hspf-bmi did not make it")
+            for p in run_dir.iterdir():  # the marker goes last, so a failure leaves the folder still marked
+                if p.name != MARKER:
+                    shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+        else:
+            run_dir.mkdir(parents=True)
+        (run_dir / MARKER).write_text(f"copied from {model}\n")
+
+        def leave_out(folder: str, names: list[str]) -> list[str]:
+            return [n for n in names if (Path(folder) / n).resolve() == run_dir or (Path(folder) / n / MARKER).exists()]
+
+        shutil.copytree(model, run_dir, ignore=leave_out, dirs_exist_ok=True)
+        return run_dir
 
     def _define(self) -> None:
         ops = self._engine.operations
@@ -308,8 +345,10 @@ class HspfBmi(Bmi):
     def finalize(self) -> None:
         if self._engine is not None:
             self._write()
+            self._closer.detach()
             code = self._engine.close()
             self._engine = None
+            _IN_USE.discard(self._run_dir)
             if code != 0:
                 raise HspfError(f"HSPF exited with code {code}; see {self._run_dir / 'hspf-bmi.log'}")
 
