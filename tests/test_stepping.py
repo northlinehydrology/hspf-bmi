@@ -126,6 +126,44 @@ def test_values_are_hspfs_own(native10, config):
         m.finalize()
 
 
+def _printed_reach(out_text: str, reach: int) -> dict[int, dict[str, float]]:
+    """A reach's month-end HYDR states as HSPF printed them, month -> {VOL: ac-ft, DEP: ft, RO: ft3/s}."""
+    months = {}
+    for page in re.split(r"\n(?=1\n)", out_text):
+        head = re.search(rf"REACH/MIXED-RESERVOIR NO\.\s+{reach}\s.*REPORT FOR MONTH 1976/\s*(\d+)", page)
+        if not head or "*** HYDR ***" not in page:
+            continue
+        lines = page[page.index("*** HYDR ***"):].splitlines()
+        i = next(k for k, ln in enumerate(lines) if ln.strip().startswith("STATE VARIABLES"))
+        states = dict(zip(lines[i].split()[2:], map(float, lines[i + 2].split())))
+        j = next(k for k, ln in enumerate(lines) if ln.split()[-1:] == ["OUTFLOW"] and k > i)
+        out = dict(zip(lines[j].split(), map(float, lines[j + 2].split())))
+        months[int(head[1])] = {"VOL": states["VOL"], "DEP": states["DEP"], "RO": out["OUTFLOW"]}
+    return months
+
+
+def test_reach_values_are_hspfs_own(native10, config):
+    """Reach 5's volume, depth and outflow at each month's end, turned back into HSPF's English units, are what HSPF
+    printed for that month (to its three significant figures)."""
+    printed = _printed_reach((native10 / "test10.out").read_text(errors="replace"), 5)
+    assert len(printed) == 12
+    acft, ft, cfs = 43560 * 0.3048**3, 0.3048, 0.3048**3
+    names = {"VOL": ("channel_water__volume", acft), "DEP": ("channel_water__depth", ft),
+             "RO": ("channel_exit_water_x-section__volume_flow_rate", cfs)}
+    m = HspfBmi()
+    m.initialize(str(config()))
+    try:
+        assert m.object_ids(2)[-1] == 5
+        for month in range(1, 13):
+            end = datetime(1976 + month // 12, month % 12 + 1, 1)
+            m.update_until((end - datetime(1976, 1, 1)).total_seconds())
+            for hspf_name, (name, unit) in names.items():
+                value = m.get_value(name, np.empty(5))[-1] / unit
+                assert value == pytest.approx(printed[month][hspf_name], rel=0.0051), (month, hspf_name)
+    finally:
+        m.finalize()
+
+
 def test_fluxes_are_nan_before_the_first_step(config):
     """At time 0 HSPF has computed no step: fluxes are NaN, stores are HSPF's initial values."""
     m = HspfBmi()
@@ -169,3 +207,48 @@ def test_value_pointers_are_read_only_and_current(config):
             assert np.array_equal(ptr, m.get_value(name, np.empty(5)))
     finally:
         m.finalize()
+
+
+def test_values_set_are_written_exactly(config):
+    """A value set reaches HSPF's OSV bit for bit in HSPF's own type: a REAL store and RCHRES's DOUBLE PRECISION
+    volume, read back from HSPF before it goes on."""
+    m = HspfBmi()
+    m.initialize(str(config()))
+    try:
+        m.update_until(10 * 86400)
+        for name, i in (("soil_layer~lower_water__depth", 0), ("channel_water__volume", 3)):
+            var = m._vars[name]
+            info = m._osv[var.spec.optype][var.spec.word]
+            new = m.get_value(name, np.empty(var.value.size))
+            new[i] *= 1.37
+            m.set_value(name, new)
+            m._write()
+            op = var.ops[i]
+            words = [m._engine.get_word(*op.address(info["word"] + k)) for k in range(2)]
+            native = new[i] / var.factor[i]
+            if info["type"] == "DOUBLE PRECISION":
+                assert np.array(words, "<u4").view("<f8")[0] == native, name
+            else:
+                assert np.array(words[:1], "<u4").view("<f4")[0] == np.float32(native), name
+    finally:
+        m.finalize()
+
+
+def test_writing_every_store_back_leaves_the_run_unchanged(prepared, native10, config, tmp_path):
+    """At every pause, every settable store of every operation is read from HSPF and written back with setz, the
+    write path a changed value takes (set_value skips a value that hasn't changed): HSPF's results stay as the
+    unbroken run's."""
+
+    def write_back(m):
+        for name in m.get_input_var_names():
+            var = m._vars[name]
+            info = m._osv[var.spec.optype][var.spec.word]
+            n = 2 if info["type"] == "DOUBLE PRECISION" else 1
+            for op in var.ops:
+                for k in range(n):
+                    addr = op.address(info["word"] + k)
+                    m._engine.set_word(*addr, m._engine.get_word(*addr))
+
+    run_bmi(config(), write_back)
+    result = compare_run(prepared, native10, tmp_path / "run")
+    assert set(result.values()) <= {"identical", "reordered"}, result

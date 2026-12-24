@@ -173,3 +173,44 @@ def test_standard_model(native, tmp_path, name, run):
     # a WDM file's bytes match only when both runs stamp it in the same minute
     result = {f: S if c == "identical" and f.lower().endswith(".wdm") else c for f, c in result.items()}
     assert {f: c for f, c in result.items() if c != "identical"} == expected
+
+
+def test_metric_values_are_hspfs_own(native, tmp_path):
+    """LATE11 (metric, 30-minute step): PERLND 1's stores at each month's end through HspfBmi, in mm, are what HSPF
+    printed in its metric report for that month (to its three decimals). HSPF keeps PERLND water in inches in both
+    unit systems; the wrapper's SI values come back to HSPF's printed millimetres."""
+    import re
+    from datetime import datetime
+
+    import numpy as np
+
+    start, uci, out, _ = native("LATE11")
+    printed = {}
+    for page in re.split(r"\n(?=1\n)", (out / "test11.met").read_text(errors="replace")):
+        head = re.search(r"PERVIOUS LAND SEGMENT NO\.\s+1\s.*REPORT FOR MONTH 1976/\s*(\d+)", page)
+        if not head or "*** PWATER ***" not in page:
+            continue
+        lines = page[page.index("*** PWATER ***"):].splitlines()
+        i = next(k for k, ln in enumerate(lines) if ln.strip().startswith("STATE VARIABLES"))
+        printed[int(head[1])] = dict(zip(lines[i].split()[2:], map(float, lines[i + 2].split())))
+    assert len(printed) == 12
+    names = {"CEPS": "land_vegetation_canopy_water__depth", "UZS": "soil_layer~upper_water__depth",
+             "LZS": "soil_layer~lower_water__depth", "AGWS": "groundwater_layer~active_water__depth",
+             "SURS": "land~pervious_surface_water__depth", "IFWS": "soil_interflow_water__depth"}
+    folder = tmp_path / "model"
+    shutil.copytree(start, folder)
+    cfg = tmp_path / "late11.toml"
+    cfg.write_text(f'uci = "{(folder / uci).as_posix()}"\nrun_dir = "{(tmp_path / "run").as_posix()}"\n'
+                   f'hspf = "{STEP.as_posix()}"\n')
+    m = HspfBmi()
+    m.initialize(str(cfg))
+    try:
+        t0 = datetime(1976, 1, 2)
+        for month in range(1, 13):
+            end = datetime(1976 + month // 12, month % 12 + 1, 1)
+            m.update_until((end - t0).total_seconds())
+            for hspf_name, name in names.items():
+                mm = m.get_value(name, np.empty(3))[0] * 1000
+                assert mm == pytest.approx(printed[month][hspf_name], abs=0.0005 + 1e-9), (month, hspf_name)
+    finally:
+        m.finalize()
