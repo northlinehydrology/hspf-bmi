@@ -286,31 +286,60 @@ def _block(lines: list[str], name: str) -> list[str]:
     raise ValueError(f"the UCI has no {name} block")
 
 
-def _uci_date(text: str, end: bool) -> datetime:
-    m = re.fullmatch(r"(\d{4})(?:/(\d{1,2})(?:/(\d{1,2})(?:\s+(\d{1,2})(?::(\d{1,2}))?)?)?)?", text.strip())
-    if not m:
-        raise ValueError(f"can't read the UCI date {text!r}")
-    yr = int(m[1])
+# HSPF reads GLOBAL's START line and an INGRP line's INDELT in fixed columns (first and last, from 1), so any
+# character may separate the fields: GLOBLK with FORMAT (10X,I8,4(1X,I2),5X,I8,4(1X,I2)) for the start's and the end's
+# year, month, day, hour and minute, and SEQBLK with FORMAT (30X,I2,1X,I2) for INDELT's hours and minutes (HRINGEN.FOR)
+START_COLUMNS = ((11, 18), (20, 21), (23, 24), (26, 27), (29, 30))
+END_COLUMNS = ((36, 43), (45, 46), (48, 49), (51, 52), (54, 55))
+INDELT_COLUMNS = ((31, 32), (34, 35))
+
+
+def _columns(line: str, columns: tuple[tuple[int, int], ...], what: str) -> list[int]:
+    """The integers in fixed columns of a UCI line, read as Fortran's I edit reads them: blanks are ignored, so a
+    blank field is 0."""
+    out = []
+    for first, last in columns:
+        text = line[first - 1 : last].replace(" ", "")
+        if not re.fullmatch(r"\d*", text):
+            raise ValueError(f"can't read {what} from columns {first}-{last} of {line.rstrip()!r}")
+        out.append(int(text or 0))
+    return out
+
+
+def _uci_date(fields: list[int], end: bool) -> datetime:
+    """START or END from its year, month, day, hour and minute, with the defaults HSPF gives fields left blank
+    (HDATUT.FOR): STDATE takes month and day 0 as 1; ENDATE takes month 0 as 12, day 0 as the month's last and 00:00
+    as 24:00, the end of the day."""
+    yr, mo, dy, hr, mi = fields
     if end:
-        mo = int(m[2] or 12)
-        last = (datetime(yr + mo // 12, mo % 12 + 1, 1) - timedelta(days=1)).day
-        dy = int(m[3] or last)
-        hr, mi = int(m[4] or 24), int(m[5] or 0)
+        mo = mo or 12
+        if hr == 0 and mi == 0:
+            hr = 24
+        if 1 <= mo <= 12 and not dy:
+            dy = (datetime(yr + mo // 12, mo % 12 + 1, 1) - timedelta(days=1)).day
     else:
-        mo, dy, hr, mi = int(m[2] or 1), int(m[3] or 1), int(m[4] or 0), int(m[5] or 0)
-    return datetime(yr, mo, dy) + timedelta(hours=hr, minutes=mi)
+        mo, dy = mo or 1, dy or 1
+    if not (0 <= hr <= (24 if end else 23) and 0 <= mi <= 59 and (hr < 24 or mi == 0)):
+        raise ValueError(f"can't read the UCI's {'END' if end else 'START'} time {hr:02d}:{mi:02d}")
+    try:
+        return datetime(yr, mo, dy) + timedelta(hours=hr, minutes=mi)
+    except ValueError:
+        raise ValueError(f"the UCI's {'END' if end else 'START'} {yr}/{mo}/{dy} is not a date") from None
 
 
 def read_uci(path: Path) -> dict:
     """START, END and the ingroups of a UCI file."""
     lines = _uci_lines(path)
-    glob = " ".join(_block(lines, "GLOBAL"))
-    m = re.search(r"START\s+(.+?)\s+END\s+(\S+(?:\s+\d{1,2}:\d{2})?)", glob)
-    if not m:
-        raise ValueError(f"{path.name}: no START ... END line in GLOBAL")
+    line = next((ln for ln in _block(lines, "GLOBAL") if ln.split()[:1] == ["START"]), None)
+    if line is None:
+        raise ValueError(f"{path.name}: no START line in GLOBAL")
+    start = _uci_date(_columns(line, START_COLUMNS, "START"), False)
+    end = _uci_date(_columns(line, END_COLUMNS, "END"), True)
     seq = _block(lines, "OPN SEQUENCE")
     ingrps = [ln for ln in seq if ln.split()[:1] == ["INGRP"]]
-    indelt = [re.search(r"INDELT\s+(\d{1,2}):(\d{2})", ln) for ln in ingrps]
+    indelt = [h * 60 + m for h, m in (_columns(ln, INDELT_COLUMNS, "INDELT") for ln in ingrps)]
+    if 0 in indelt:
+        raise ValueError(f"{path.name}: an INGRP line has no INDELT in columns 31-35")
     # an operation listed outside INGRP ... END INGRP runs in an ingroup HSPF makes for it (HRINGEN)
     inside, outside = False, 0
     for ln in seq:
@@ -321,8 +350,7 @@ def read_uci(path: Path) -> dict:
             inside = False
         elif w and not inside and w[0] != "INDELT":
             outside += 1
-    return {"start": _uci_date(m[1], False), "end": _uci_date(m[2], True), "ingroups": len(ingrps),
-            "outside": outside, "indelt": [int(x[1]) * 60 + int(x[2]) for x in indelt if x]}
+    return {"start": start, "end": end, "ingroups": len(ingrps), "outside": outside, "indelt": indelt}
 
 
 @dataclass(frozen=True)

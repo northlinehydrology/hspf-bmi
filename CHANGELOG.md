@@ -52,6 +52,10 @@
   each OS with and without it. Findings and the recommendation in docs/hecdss.md.
 - Two draft issues for RESPEC in `docs/`: `/CRINTP/`'s three sizes, and EVAPT zeroing only the first canopy
   layer's `CEPE` (found by reading).
+- START, END and INDELT are read from the columns HSPF reads them from, with HSPF's defaults for blank fields, so
+  any character may separate a date's fields. UCIs that write `2022 01  1  1  0` and `INDELT  1: 0`, as USGS's
+  Cameron County models do, were refused. An END of 00:00 is the end of that day, as HSPF takes it; it was read as
+  the day's start.
 
 ## 0.1.1 (2026-12-24)
 
