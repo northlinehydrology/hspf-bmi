@@ -37,6 +37,11 @@
 !   wdmstart <key>         for an instruction that reads a WDM file: WDATIM's return code and the start of its
 !                          dataset's data (6 integers). WDATIM reads the dataset's label, not its values, so it leaves
 !                          the state WDTGET keeps between reads alone
+!   replay <n> <path>      run on to pause <n> without announcing the pauses before it, writing words at the pauses
+!                          they were written at: <path> holds records of five 32-bit integers (pause, kind, a, b,
+!                          word), in order of pause, kind 1 for OSVM(b, a) and kind 2 for word b of time series
+!                          instruction a. Pauses count from 0, the run's first. Records for this pause are written
+!                          at once; the next go runs to pause <n>, which is announced as usual
 !
 ! A REAL travels as its bit pattern (getz/setz), so a value read and set back
 ! is the same to the bit. TSGET copies each instruction from TSGPM at every
@@ -67,6 +72,11 @@ module hspf_bmi_serve
   integer, save :: wdmunits(4) = 0
   ! the OSV words gather writes, as (rec, off) pairs, from want
   integer, allocatable, save :: wanted(:, :)
+  ! pauses so far, the run's first being 0
+  integer, save :: npause = -1
+  ! a replay: its records (pause, kind, a, b, word), the next one to write, and the pause it runs on to (-1: none)
+  integer, allocatable, save :: replayed(:, :)
+  integer, save :: nextrec = 1, replayto = -1
 
 contains
 
@@ -89,6 +99,53 @@ contains
     inside_ts = key >= 1 .and. key <= maxtsf .and. w >= 1 .and. w <= tslen
   end function inside_ts
 
+  ! write the replay's records for this pause
+  subroutine replay_words()
+    do while (nextrec <= size(replayed, 2))
+      if (replayed(1, nextrec) /= npause) exit
+      if (replayed(2, nextrec) == 1) then
+        osvm(replayed(4, nextrec), replayed(3, nextrec)) = replayed(5, nextrec)
+      else
+        tsgpm(replayed(4, nextrec), replayed(3, nextrec)) = replayed(5, nextrec)
+      end if
+      nextrec = nextrec + 1
+    end do
+  end subroutine replay_words
+
+  ! read a replay's records from path, checking each one's pause (from this one to target, in order) and address
+  logical function read_replay(path, target)
+    character(len=*), intent(in) :: path
+    integer, intent(in) :: target
+    integer :: u, ios, n, j
+    integer(8) :: bytes
+    read_replay = .false.
+    if (allocated(replayed)) deallocate (replayed)
+    open (newunit=u, file=trim(path), access='stream', form='unformatted', status='old', iostat=ios)
+    if (ios /= 0) return
+    inquire (unit=u, size=bytes)
+    n = int(bytes / 20)
+    allocate (replayed(5, n))
+    if (n > 0) read (u, iostat=ios) replayed
+    close (u)
+    if (ios /= 0 .or. bytes /= 20_8 * n .or. target < npause) return
+    do j = 1, n
+      if (replayed(1, j) < npause .or. replayed(1, j) > target) return
+      if (j > 1) then
+        if (replayed(1, j) < replayed(1, j - 1)) return
+      end if
+      select case (replayed(2, j))
+      case (1)
+        if (.not. inside(replayed(3, j), replayed(4, j))) return
+      case (2)
+        if (.not. inside_ts(replayed(3, j), replayed(4, j))) return
+      case default
+        return
+      end select
+    end do
+    nextrec = 1
+    read_replay = .true.
+  end function read_replay
+
   ! announce a pause ("pause" or "done") and answer commands until "go"
   subroutine serve(what, fopkey, lopkey)
     character(len=*), intent(in) :: what
@@ -99,6 +156,14 @@ contains
     integer(8) :: bytes
 
     lastkeys = [fopkey, lopkey]
+    npause = npause + 1
+    if (replayto >= 0) then
+      ! a replay: this pause's words, then on unannounced until its last pause (or the run's end)
+      call replay_words()
+      if (npause < replayto .and. what == 'pause') return
+      replayto = -1
+      deallocate (replayed)
+    end if
     ! the date the ingroup's first operation keeps in its OSV; date_word, from tools/osvmap.py, gives where each
     ! operation type keeps YR, MON, DAY, HR and MIN
     ! (word w of an operation's OSV is word mod(w-1, 500)+1 of its record (w-1)/500 after the first)
@@ -237,6 +302,27 @@ contains
           write (*, '(a)') '@hspfbmi ok'
         else
           write (*, '(a)') '@hspfbmi error gather'
+        end if
+      case ('replay')
+        ! the pause to run on to, then the path, the rest of the line
+        path = adjustl(line(index(line, 'replay') + 6:))
+        k = index(path, ' ')
+        read (path(:k), *, iostat=ios) n
+        if (ios == 0) then
+          path = adjustl(path(k:))
+          if (.not. read_replay(path, n)) ios = 1
+        end if
+        if (ios == 0) then
+          call replay_words()
+          if (n > npause) then
+            replayto = n
+          else
+            deallocate (replayed)
+          end if
+          write (*, '(a)') '@hspfbmi ok'
+        else
+          if (allocated(replayed)) deallocate (replayed)
+          write (*, '(a)') '@hspfbmi error bad_replay'
         end if
       case default
         write (*, '(a,a)') '@hspfbmi error unknown_command ', trim(cmd)

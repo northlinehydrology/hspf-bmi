@@ -24,6 +24,8 @@ Protocol (each reply is one line starting ``@hspfbmi``):
     tsetz KEY W HEX   -> @hspfbmi ok (word W of instruction KEY)
     wdmstart KEY      -> @hspfbmi val RETCOD Y M D H M S (WDATIM: the start of the data of the dataset instruction
                          KEY reads from a WDM file)
+    replay N PATH     -> @hspfbmi ok (the next go runs on to pause N without announcing the pauses before it, writing
+                         the words in PATH at the pauses they were written at; Engine.replay)
     any error         -> @hspfbmi error WHAT
 
 Dates are HSPF's: hour 1-24 and minute 1-60, the end of the interval named (1976 12 31 24 60 is the end of 1976).
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from array import array
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -46,6 +49,12 @@ OMCODES = {1: "PERLND", 2: "IMPLND", 3: "RCHRES", 4: "COPY", 5: "PLTGEN", 6: "DI
 
 class HspfError(RuntimeError):
     """HSPF stopped, refused a command or answered something the driver did not expect."""
+
+
+def _i32(word: int) -> int:
+    """A 32-bit word as a signed integer."""
+    word &= 0xFFFFFFFF
+    return word - (1 << 32) if word & 0x80000000 else word
 
 
 def hspf_datetime(yr: int, mo: int, dy: int, hr: int, mi: int) -> datetime:
@@ -92,7 +101,11 @@ class Engine:
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.delt: int | None = None  # the ingroup's time step, minutes
         self.pause: Pause | None = None
+        self.pauses = 0  # pauses since the first, which is 0
         self.returncode: int | None = None
+        # every word written into HSPF's memory, as (pause, kind, a, b, word): kind 1 for setz (record a, offset b),
+        # 2 for tsetz (instruction a, word b). Reads change nothing in HSPF, so with these the run can be repeated
+        self._written = array("i")
         try:
             first = self._read("ingroup", "pause", "done")
             if first[0] == "ingroup":
@@ -184,6 +197,7 @@ class Engine:
             raise HspfError("the run is at its end")
         self._send("go")
         self.pause = self._pause(self._read("pause", "done"))
+        self.pauses += 1
         return self.pause
 
     def get_word(self, rec: int, off: int) -> int:
@@ -193,6 +207,7 @@ class Engine:
     def set_word(self, rec: int, off: int, word: int) -> None:
         self._send(f"setz {rec} {off} {word & 0xFFFFFFFF:08X}")
         self._read("ok")
+        self._written.extend((self.pauses, 1, rec, off, _i32(word)))
 
     def instruction(self, key: int) -> np.ndarray:
         """Time series instruction ``key`` as HSPF holds it now (TSGPM(:, key)): 220 32-bit words, laid out as
@@ -206,6 +221,32 @@ class Engine:
     def set_instruction_word(self, key: int, word: int, bits: int) -> None:
         self._send(f"tsetz {key} {word} {bits & 0xFFFFFFFF:08X}")
         self._read("ok")
+        self._written.extend((self.pauses, 2, key, word, _i32(bits)))
+
+    def written(self) -> np.ndarray:
+        """Every word written into HSPF's memory so far, in order: an (n, 5) array of (pause, kind, a, b, word), kind
+        1 for an OSV word (record a, offset b) and 2 for a time series instruction's (instruction a, word b)."""
+        return np.frombuffer(self._written, dtype=np.intc).astype("<i4").reshape(-1, 5)
+
+    def replay(self, written: np.ndarray, to: int) -> Pause:
+        """Run on to pause ``to``, writing each word in ``written`` (as written() gives it) at the pause it was
+        written at, with no pause announced before ``to``. From the run's first pause, with the window the words were
+        written with, this repeats that run: HSPF computes the same inspans from the same state, and nothing else
+        reaches it."""
+        written = np.asarray(written, dtype="<i4").reshape(-1, 5)
+        if to < self.pauses or (written.size and (written[0, 0] < self.pauses or written[-1, 0] > to)):
+            raise HspfError(f"can't replay to pause {to} from pause {self.pauses}")
+        path = self.run_dir / ".hspf-bmi-replay.bin"
+        written.tofile(path)
+        self._send(f"replay {to} {path}")
+        self._read("ok")
+        path.unlink()
+        self._written.frombytes(written.astype(np.intc).tobytes())
+        if to > self.pauses:
+            self._send("go")
+            self.pause = self._pause(self._read("pause", "done"))
+            self.pauses = to
+        return self.pause
 
     def wdm_start(self, key: int) -> tuple[int, tuple[int, ...]]:
         """For a time series instruction that reads a WDM file: the WDM library's return code (0: found) and the
