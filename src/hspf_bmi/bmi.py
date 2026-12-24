@@ -259,8 +259,8 @@ def _word(spec: Spec, info: dict) -> int:
 
 # The format tools/osvmap.py writes into a build's osvmap.json (its FORMAT, the same number). Builds made by hspf-bmi
 # 0.1.x carry none: their map lacks the water quality words and their hooks the inflows' instruction keys. Format 2
-# (0.2.0) lacks the hooks' want and gather commands.
-BUILD_FORMAT = 3
+# (0.2.0) lacks the hooks' want and gather commands, and format 3 their replay command.
+BUILD_FORMAT = 4
 
 
 def _osvmap(hspf: Path) -> dict:
