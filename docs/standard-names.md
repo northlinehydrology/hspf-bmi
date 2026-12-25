@@ -4,12 +4,13 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Eight of the 121 are on it.
+so most names here are new: built by the rules, not on the registry. Eight of the 122 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES; it has `boundary_water__volume_flow_rate` only if its UCI reads a
 reach inflow from a WDM file, and `channel_water__diversion_demand_volume_flow_rate` and
-`channel_water__diversion_volume_flow_rate` only if it has a reach outflow demand that can be set (`docs/bmi.md`).
+`channel_water__diversion_volume_flow_rate` only if it has a reach outflow demand that can be set, and
+`boundary_water__volume_flux` only if it reads a PERLND lateral inflow from a WDM file (`docs/bmi.md`).
 A variable's value is NaN for an operation whose section (the model
 variable column names it) is off in its ACTIVITY table, and where HSPF's own value is undefined (`docs/bmi.md`).
 Every input is also an output.
@@ -39,7 +40,8 @@ Every input is also an output.
   CSDMS's list of process names, and a process goes before the base quantity. The demand is `diversion_demand`,
   the diversion asked for; what left through the demand's exit is `diversion`. That exit may lead out of the model
   or to another reach, so the names say diversion, not withdrawal. A reach inflow keeps
-  `boundary_water__volume_flow_rate`, the name hechms-bmi and hecras-bmi give a flow set at a boundary.
+  `boundary_water__volume_flow_rate`, the name hechms-bmi and hecras-bmi give a flow set at a boundary. A lateral
+  inflow set into a pervious segment is a depth flux set at the segment's boundary, `boundary_water__volume_flux`.
 - **Temperature and heat.** Temperatures are in degC, as in the other Northline wrappers. An outflow's temperature
   is its water's, with direction on the object (`soil_interflow_water~outgoing__temperature`). Heat carried by
   water through a reach's entrance or exit is an `energy_flow_rate` (W) of `heat` on that object, as the registry
@@ -98,6 +100,7 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `soil_interflow_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `IFWLI` | lateral inflow to interflow storage: from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
 | `soil_layer~lower_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `LZLI` | lateral inflow to the lower zone (with percolation and infiltration, split between the lower zone and groundwater): from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
 | `groundwater_layer~active_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `AGWLI` | lateral inflow to active groundwater: from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
+| `boundary_water__volume_flux` | in, out | m s-1 | new | | the time series instruction of an EXT SOURCES entry from a WDM file into PERLND EXTNL `SURLI`, `UZLI`, `IFWLI`, `LZLI` or `AGWLI` (its `A` and `B`) | a lateral inflow set into a pervious segment's store, one point per entry (`laterals()`), held over each following update; NaN while the entry gives its dataset |
 | `land~impervious_surface_retention_water__depth` | in, out | m | new | `land_surface_water__depth` | IMPLND IWATER `RETS` | retention storage |
 | `land~impervious_surface_water__depth` | in, out | m | new | `land_surface_water__depth` | IMPLND IWATER `SURS` | surface (overland flow) storage |
 | `land~impervious_surface_water__rain-and-snowmelt_volume_flux` | out | m s-1 | new | `atmosphere_water__precipitation_leq-volume_flux` | IMPLND IWATER `SUPY` | moisture supply: rain, or rain and snowmelt where SNOW is on |

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from conftest import with_entries
-from hspf_bmi.bmi import BOUNDARY, DEMAND, DIVERSION, SPECS, UNITS, HspfBmi
+from hspf_bmi.bmi import BOUNDARY, DEMAND, DIVERSION, LATERAL, SPECS, UNITS, HspfBmi
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "standard-names.md"
@@ -24,7 +24,8 @@ CSN = re.compile(r"^[a-z]([a-zA-Z0-9~-]|_(?!_))*(__)[a-z0-9]([a-z0-9~-]|_(?!_))*
 
 def _wrapper_names() -> dict[str, tuple[str, str]]:
     """Every name the wrapper can return -> (in/out, units)."""
-    return {s.name: ("in, out" if s.settable else "out", UNITS[s.kind]) for s in [*SPECS, BOUNDARY, DEMAND, DIVERSION]}
+    return {s.name: ("in, out" if s.settable else "out", UNITS[s.kind])
+            for s in [*SPECS, BOUNDARY, DEMAND, DIVERSION, LATERAL]}
 
 
 def _registry() -> set[str]:

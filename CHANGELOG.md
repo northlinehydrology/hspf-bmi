@@ -15,6 +15,19 @@ New:
   SOURCES or an upslope segment through a MASS-LINK, and zero where neither gives one. With them a segment's balance
   closes where a UCI routes water between segments, and each store's: `LZLI` joins percolation and infiltration
   before HSPF splits them between the lower zone and groundwater, so GWI is `PERC` + `INFIL` + `LZLI` less `LZI`.
+- PERLND lateral inflows the UCI reads from a WDM file can be set, as reach inflows can: each EXT SOURCES entry into a
+  segment's `EXTNL SURLI`, `UZLI`, `IFWLI`, `LZLI` or `AGWLI` is a point of a new grid after the demands' (or the
+  inflows', or grid 3), and `boundary_water__volume_flux` (m s-1) is NaN while the entry gives its dataset and holds a
+  value set from the next update until it is set again. The wrapper sets the entry's transform (A 0, B the depth
+  over one HSPF step, inches). `laterals()` gives each one's segment, member and dataset. A saved state holds them
+  under `laterals`; a 0.4.0 state has none and loads with each as the UCI gives it.
+
+Fixed:
+
+- Two EXT SOURCES entries from one WDM dataset into one input are refused when the first replaces the input and the
+  second adds to it, as they already were when both add. HSPF keeps the names of only the last, so the entry found
+  could be the other one; the check compared the instructions' access mode (`INMODE`), which differs when nothing
+  else writes the input (a headwater reach's `IVOL`, or a PERLND's lateral inflow).
 
 Tests and docs:
 
@@ -25,7 +38,10 @@ Tests and docs:
   interflow storage and its inflow come to under 2e-5 inches, HSPF's INTFLW empties them into the upper zone, and
   that move is none of its fluxes. The whole segment's balance and each store's also run on LATR10, TEST10 with a
   tenth of its rain added to PERLND 1 as each of its five lateral inflows through EXT SOURCES.
-- `docs/bmi.md` lists PERLND's irrigation and snowpack as not yet exposed.
+- `tests/test_laterals.py`: on LATR10, each lateral inflow set is what HSPF reads into its store, through hourly
+  and daily windows; NaN gives the dataset back; negative, infinite and duplicated entries are refused; a saved run
+  with a lateral inflow set loads and carries on as the saved one did.
+- `docs/bmi.md` has a section on PERLND lateral inflows, and lists PERLND's irrigation and snowpack as not yet exposed.
 
 ## 0.4.0 (2026-12-25)
 

@@ -26,7 +26,7 @@ import tomllib
 import warnings
 import weakref
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -219,8 +219,13 @@ BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_ra
 # exit over HSPF's last step, is HYDR's OVOL; it can be less than the demand when the reach runs dry
 DEMAND = Spec("channel_water__diversion_demand_volume_flow_rate", "RCHRES", "OUTDGT", "flow", True)
 DIVERSION = Spec("channel_water__diversion_volume_flow_rate", "RCHRES", "OVOL", "volume_rate")
+# A PERLND's lateral inflow the UCI reads from a WDM file (EXT SOURCES ... PERLND n EXTNL SURLI, UZLI, IFWLI, LZLI or
+# AGWLI) can be set as a reach inflow is, on a grid of its own, one point per entry: HSPF reads it into the segment's
+# store each interval, a depth (inches) over the interval
+LATERAL = Spec("boundary_water__volume_flux", "PERLND", "SURLI", "depth_rate", True)
+LATERALS = ("SURLI", "UZLI", "IFWLI", "LZLI", "AGWLI")
 # words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
-TS_NCOMPS, TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 2, 3, 4, 5, 16, 135, 155
+TS_NCOMPS, TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_INMODE, TS_A, TS_B = 2, 3, 4, 5, 16, 115, 135, 155
 TS_INPDAT = 195
 TS_SVOL, TS_SNUM, TS_SMEMN, TS_TVOL, TS_TNUM, TS_TGRPN, TS_TMEMN, TS_TMEMSB = 201, 203, 206, 211, 213, 214, 216, 218
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
@@ -402,11 +407,12 @@ def read_uci(path: Path) -> dict:
 
 @dataclass(frozen=True)
 class Boundary:
-    """A reach inflow or outflow demand that can be set. An inflow: an EXT SOURCES entry from a WDM file into
-    ``RCHRES n INFLOW IVOL`` (or EXTNL IVOL). A demand: a reach's OUTDGT(k), set through an EXT SOURCES entry from a
-    WDM file into ``RCHRES n EXTNL OUTDGT k`` or, where no time series gives it, in the reach's OSV."""
+    """A reach inflow, outflow demand or PERLND lateral inflow that can be set. An inflow: an EXT SOURCES entry from a
+    WDM file into ``RCHRES n INFLOW IVOL`` (or EXTNL IVOL). A demand: a reach's OUTDGT(k), set through an EXT SOURCES
+    entry from a WDM file into ``RCHRES n EXTNL OUTDGT k`` or, where no time series gives it, in the reach's OSV. A
+    lateral inflow: an EXT SOURCES entry from a WDM file into ``PERLND n EXTNL SURLI`` (or UZLI, IFWLI, LZLI, AGWLI)."""
 
-    reach: Operation
+    reach: Operation  # the reach, or a lateral inflow's PERLND segment
     key: int  # HSPF's time series instruction for the entry; 0 for a demand HSPF keeps in the OSV
     volume: str  # WDM1 to WDM4; blank for a demand HSPF keeps in the OSV
     dataset: int
@@ -415,6 +421,7 @@ class Boundary:
     outdgt: int = 0  # a demand's k
     exit: int = 0  # the exit whose demand it is (ODGTFG = k)
     word: int = 0  # a demand HSPF keeps in the OSV: OUTDGT(k)'s position in a dump (Engine.dump_flat)
+    into: str = ""  # a lateral inflow's member: SURLI, UZLI, IFWLI, LZLI or AGWLI
 
 
 def _text(words: np.ndarray, first: int, n: int = 2) -> str:
@@ -423,11 +430,11 @@ def _text(words: np.ndarray, first: int, n: int = 2) -> str:
 
 
 def _wdm_entries(engine: Engine, op: Operation, index: int, groups: tuple[str, ...], member: str, sub: int = 0,
-                 what: str = "") -> list[tuple[int, np.ndarray]]:
-    """The time series instructions, as (key, words), of the EXT SOURCES entries from a WDM file into reach ``op``'s
-    ``member`` (in one of ``groups``; with subscript ``sub`` and one component, if given), in HSPF's order. HSPF's own
-    special actions find an entry's instruction the same way (UPDMFT): by its source and target names. ``index`` is
-    the reach's place in the run, by which an instruction names its target."""
+                 what: str = "", tvol: str = "RCHRES") -> list[tuple[int, np.ndarray]]:
+    """The time series instructions, as (key, words), of the EXT SOURCES entries from a WDM file into operation
+    ``op``'s ``member`` (in one of ``groups``; with subscript ``sub`` and one component, if given), in HSPF's order.
+    HSPF's own special actions find an entry's instruction the same way (UPDMFT): by its source and target names.
+    ``index`` is the operation's place in the run, by which an instruction names its target; ``tvol`` its type."""
     if op.tsgkst <= 0:
         return []
     unnamed, mine = [], []  # instructions HSPF left without names; this reach's entries
@@ -436,19 +443,21 @@ def _wdm_entries(engine: Engine, op: Operation, index: int, groups: tuple[str, .
         volcod = int(w[TS_VOLCOD - 1])
         if not _text(w, TS_SVOL):
             unnamed.append(w)
-        elif (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == "RCHRES"
+        elif (_text(w, TS_SVOL) in ("WDM1", "WDM2", "WDM3", "WDM4") and _text(w, TS_TVOL) == tvol
                 and int(w[TS_TNUM - 1]) == index and _text(w, TS_TGRPN) in groups and _text(w, TS_TMEMN) == member
                 and (volcod == 3 or volcod < 0)
                 and (not sub or (int(w[TS_TMEMSB - 1]) == sub and int(w[TS_NCOMPS - 1]) == 1))):
             mine.append((key, w))
     # HSPF keeps the names of only the last of several entries from one dataset into one target (HRINTS.FOR,
     # FINSTR). The others are the same instruction up to their factor (LTRNFG, A and B) and write the same row, so
-    # the entry to be set can't be told from them
+    # the entry to be set can't be told from them. The first entry into a target nothing else has written replaces
+    # it and the rest add to it (INMODE), so that word may differ too: a PERLND's lateral inflow, which no other
+    # source feeds, has a first entry that replaces
     same = np.ones(TS_A - 1, bool)
-    same[TS_LTRNFG - 1] = False
+    same[[TS_LTRNFG - 1, TS_INMODE - 1]] = False
     for _, w in mine:
         if any((u[: TS_A - 1] == w[: TS_A - 1])[same].all() for u in unnamed):
-            raise ValueError(f"RCHRES {op.optno} reads {_text(w, TS_SVOL)} dataset {int(w[TS_SNUM - 1])} into "
+            raise ValueError(f"{tvol} {op.optno} reads {_text(w, TS_SVOL)} dataset {int(w[TS_SNUM - 1])} into "
                              f"{what or member} in more than one EXT SOURCES entry. HSPF keeps the names of only the "
                              "last, so the entry to be set can't be told from the others: give it a dataset of its own")
     return mine
@@ -468,6 +477,21 @@ def find_boundaries(engine: Engine) -> list[Boundary]:
         if op.optype == "RCHRES":
             found += [_from_entry(op, key, w)
                       for key, w in _wdm_entries(engine, op, index, ("INFLOW", "EXTNL"), "IVOL", what="INFLOW IVOL")]
+    return found
+
+
+def find_laterals(engine: Engine) -> list[Boundary]:
+    """Every EXT SOURCES entry from a WDM file into a PERLND segment's lateral inflow (EXTNL SURLI, UZLI, IFWLI, LZLI
+    or AGWLI), by segment in HSPF's order, then by member in that order. HSPF adds what every entry into a member
+    gives, so an entry set gives its value beside the others (an upslope segment's water through a MASS-LINK, say),
+    as a reach inflow does. A lateral inflow only an upslope segment gives is left as built: it has no entry to set."""
+    found = []
+    for index, op in enumerate(engine.operations, start=1):
+        if op.optype == "PERLND":
+            for m in LATERALS:
+                found += [replace(_from_entry(op, key, w), into=m)
+                          for key, w in _wdm_entries(engine, op, index, ("EXTNL",), m, what=f"EXTNL {m}",
+                                                     tvol="PERLND")]
     return found
 
 
@@ -637,7 +661,9 @@ class HspfBmi(Bmi):
     NaN while an entry gives its dataset's values, and a value set holds from the next update until set again (NaN
     gives the dataset back). The next grid, if the UCI has any, is the reach outflow demands that can be set, one
     point per demand (``demands()``): ``channel_water__diversion_demand_volume_flow_rate`` is set the same way, and
-    ``channel_water__diversion_volume_flow_rate`` is what each took.
+    ``channel_water__diversion_volume_flow_rate`` is what each took. The next, if the UCI has any, is the PERLND
+    lateral inflows it reads from a WDM file, one point per EXT SOURCES entry (``laterals()``):
+    ``boundary_water__volume_flux`` is set the same way.
     States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
     that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI
     (RCHRES by its UUNITS).
@@ -801,13 +827,15 @@ class HspfBmi(Bmi):
             idx = np.array([[starts[op] + w + j if a else 0 for j in range(k)] for op, a in zip(members, active)],
                            dtype=np.intp)
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active, idx, double)
-        # an inflow is HSPF's volume per interval (BOUNDARY's kind); a demand, OUTDGT, is a rate, ft3/s or m3/s
-        uu = self._osv["RCHRES"]["UUNITS"]["word"]
+        # an inflow is HSPF's volume per interval (BOUNDARY's kind); a demand, OUTDGT, is a rate, ft3/s or m3/s; a
+        # lateral inflow is a depth per interval, inches in both unit systems
         self._points = {}
         for spec, points in ((BOUNDARY, find_boundaries(self._engine)),
-                             (DEMAND, find_demands(self._engine, self._osv, state))):
+                             (DEMAND, find_demands(self._engine, self._osv, state)),
+                             (LATERAL, find_laterals(self._engine))):
             if not points:
                 continue
+            uu = self._osv[spec.optype]["UUNITS"]["word"]
             reaches = [b.reach for b in points]
             self._grids.append(reaches)
             g, n = len(self._grids) - 1, len(reaches)
@@ -844,6 +872,13 @@ class HspfBmi(Bmi):
         WDM dataset its EXT SOURCES entry reads (None where HSPF keeps the demand in the reach's state)."""
         return [{"reach": b.reach.optno, "exit": b.exit, "outdgt": b.outdgt, "volume": b.volume or None,
                  "dataset": b.dataset or None, "member": b.member or None} for b in self._points.get(DEMAND.name, [])]
+
+    def laterals(self) -> list[dict]:
+        """The PERLND lateral inflows that can be set (the grid of ``boundary_water__volume_flux``), in the order of
+        their values: each one's segment, the member it gives (SURLI, UZLI, IFWLI, LZLI or AGWLI) and the WDM dataset
+        its EXT SOURCES entry reads."""
+        return [{"perlnd": b.reach.optno, "into": b.into, "volume": b.volume, "dataset": b.dataset,
+                 "member": b.member} for b in self._points.get(LATERAL.name, [])]
 
     def _fresh(self) -> None:
         """Dump HSPF's state if it has run since the last dump. Dumping is put off until a value is asked for, so a
@@ -908,9 +943,10 @@ class HspfBmi(Bmi):
         self._pending.clear()
 
     def _write_boundaries(self, var: _Var, new: np.ndarray, points: list[Boundary]) -> None:
-        """Set reach inflows and demands. Through a time series instruction, which HSPF reads again at the next
-        inspan: A = 0 and B = the value in HSPF's units (an inflow's volume per interval, a demand's rate), with the
-        transform switched on (LTRNFG), or the words HSPF built, for NaN. A demand HSPF keeps in the reach's state:
+        """Set reach inflows, demands and lateral inflows. Through a time series instruction, which HSPF reads again
+        at the next inspan: A = 0 and B = the value in HSPF's units (an inflow's volume per interval, a demand's rate,
+        a lateral inflow's depth per interval), with the transform switched on (LTRNFG), or the words HSPF built, for
+        NaN. A demand HSPF keeps in the reach's state:
         OUTDGT(k), or the value HYDR-INIT gave it, for NaN."""
         for i, b in enumerate(points):
             old, v = var.value[i], new[i]
@@ -997,6 +1033,7 @@ class HspfBmi(Bmi):
             "pending": {name: _hex(v) for name, v in self._pending.items()},
             "inflows": _hex(self._vars[BOUNDARY.name].value) if BOUNDARY.name in self._vars else [],
             "demands": _hex(self._vars[DEMAND.name].value) if DEMAND.name in self._vars else [],
+            "laterals": _hex(self._vars[LATERAL.name].value) if LATERAL.name in self._vars else [],
         }
         out.mkdir(parents=True)
         written.tofile(out / "written.bin")
@@ -1039,7 +1076,7 @@ class HspfBmi(Bmi):
             self._stop()
             raise
         self._pending = {name: np.array([float.fromhex(x) for x in v]) for name, v in state["pending"].items()}
-        for spec, key in ((BOUNDARY, "inflows"), (DEMAND, "demands")):
+        for spec, key in ((BOUNDARY, "inflows"), (DEMAND, "demands"), (LATERAL, "laterals")):
             if spec.name in self._vars:
                 self._vars[spec.name].value[:] = [float.fromhex(x) for x in state[key]]
         self._stale = True
@@ -1077,9 +1114,12 @@ class HspfBmi(Bmi):
         if datetime.fromisoformat(state["start"]) != self._start:
             raise ValueError(f"{src} starts at {state['start']}, not {self._start.isoformat()}")
         # hspf-bmi 0.3.0 found no demands and saved none: a state it saved holds each as the UCI gives it
-        n = {spec.name: len(self._points.get(spec.name, [])) for spec in (BOUNDARY, DEMAND)}
+        n = {spec.name: len(self._points.get(spec.name, [])) for spec in (BOUNDARY, DEMAND, LATERAL)}
         state.setdefault("demands", _hex(np.full(n[DEMAND.name], np.nan)))
-        for spec, key, what in ((BOUNDARY, "inflows", "reach inflows"), (DEMAND, "demands", "reach outflow demands")):
+        # and hspf-bmi 0.4.0 none of the lateral inflows: each as the UCI gives it
+        state.setdefault("laterals", _hex(np.full(n[LATERAL.name], np.nan)))
+        for spec, key, what in ((BOUNDARY, "inflows", "reach inflows"), (DEMAND, "demands", "reach outflow demands"),
+                                (LATERAL, "laterals", "lateral inflows")):
             if len(state[key]) != n[spec.name]:
                 raise ValueError(f"{src} holds {len(state[key])} {what} that can be set, and this model has "
                                  f"{n[spec.name]}: it was saved by hspf-bmi {state.get('hspf_bmi')}, which found "
@@ -1240,6 +1280,9 @@ class HspfBmi(Bmi):
             raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach")
         if var.spec is DEMAND and np.any(src < 0):
             raise ValueError(f"{name} cannot be negative: a demand takes water out of its reach")
+        if var.spec is LATERAL and np.any(src < 0):
+            raise ValueError(f"{name} cannot be negative: HSPF does not limit what a lateral inflow takes out of a "
+                             "store")
         # NaN, the value read there, is accepted where the section is off, and writes nothing
         off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
