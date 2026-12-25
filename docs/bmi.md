@@ -10,9 +10,9 @@ another. So it exposes what the UCI already has and builds nothing for a particu
 
 - **Variables are the states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**: water,
   temperature and heat, sediment, dissolved oxygen, carbon dioxide and BOD, and dissolved nutrients
-  (`docs/standard-names.md` lists them by section), the reach inflows the UCI already reads from a WDM file, and
-  the reach outflow demands it already gives an exit. Water stores, a reach's water temperature, land sediment
-  storage and those inflows and demands can be set; fluxes are outputs.
+  (`docs/standard-names.md` lists them by section), the reach inflows and PERLND lateral inflows the UCI already
+  reads from a WDM file, and the reach outflow demands it already gives an exit. Water stores, a reach's water
+  temperature, land sediment storage and those inflows and demands can be set; fluxes are outputs.
 - **It adds no operations, connections, time series or tables, and changes no parameters.** If a coupling needs
   something the UCI does not have, the user builds it into the UCI first. For an inflow from another model, that is
   an EXT SOURCES entry into the reach's `INFLOW IVOL` from any WDM dataset that covers the run, with a factor of 0 so
@@ -211,12 +211,30 @@ Left to the user:
 - A special action in the UCI that changes `OUTDGT(k)`, or the entry's factor, would overwrite the demand set. The
   wrapper does not check for one.
 
+## PERLND lateral inflows
+
+Each EXT SOURCES entry from a WDM file into a pervious segment's `EXTNL SURLI`, `UZLI`, `IFWLI`, `LZLI` or `AGWLI` is a
+lateral inflow that can be set, `boundary_water__volume_flux` (m s-1): water put into the segment's surface storage,
+upper zone, interflow storage, lower zone or active groundwater from outside it. Its grid follows the demands' (or the
+inflows', or grid 3), one point per entry by segment in HSPF's order and then in that order of members; `laterals()`
+gives each one's segment, member, WDM file, dataset and source member. It is set as a reach inflow is (above): the
+entry's `A` to 0 and `B` to the depth over one HSPF step, inches in both unit systems; NaN gives the dataset back; it
+cannot be negative, since HSPF does not limit what a lateral inflow takes out of a store; two entries from one dataset
+into one member are refused. What HSPF read is the output of the same member
+(`groundwater_layer~active_water~lateral~incoming__volume_flux` and the others): the sum of every source into it,
+so a value set gives its entry's part beside an upslope segment's water through a MASS-LINK. A lateral inflow only an
+upslope segment gives has no entry and is not one the wrapper can set. `tests/test_laterals.py` checks, on TEST10 with
+a tenth of its rain into each of PERLND 1's five, that each value set is what HSPF reads into its store, through an
+hourly and a daily window, and through a save and a load. Left to the user, as for reach inflows: a dataset that
+covers the run where HSPF reads it on its own, and special actions that change the entry's factor.
+
 ## Saving and loading
 
 `save_state(path)` saves the run at a pause to a folder and returns its path. `load_state(path)` replaces the run of an
 `HspfBmi` initialized from the same model with the saved one. The loaded run carries on exactly as the saved run would
 have. `get_state()` and `set_state(bytes)` do the same with the folder as bytes. Values set since the pause and the
-reach inflows and demands held are saved with the run. The state is the run that reached the pause: a load runs HSPF
+reach inflows, demands and lateral inflows held are saved with the run (a state hspf-bmi 0.4.0 saved holds no
+lateral inflows, and loads with each as the UCI gives it). The state is the run that reached the pause: a load runs HSPF
 from START to the saved pause again, in the same windows and with the same values set. That takes HSPF's own run time to
 there. A state is refused for another HSPF build, UCI, set of model files, time step or START. A save or a load is
 refused once a file in the model's folder has changed since `initialize`; a state saved inside that folder is not one of
