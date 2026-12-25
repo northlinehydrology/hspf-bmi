@@ -10,6 +10,7 @@ time series instruction, as an inflow is, and gives the same run.
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -18,10 +19,10 @@ import pytest
 
 from conftest import BOUND10_ENTRIES, STEP, run_stock, with_demand, with_entries
 from hspf_bmi import HspfBmi
-from hspf_bmi.bmi import BOUNDARY, DIVERSION
+from hspf_bmi.bmi import BOUNDARY, DEMAND, DIVERSION
 from test_standard_models import R, S, compared
 
-Q, TOOK = BOUNDARY.name, DIVERSION.name
+Q, TOOK = DEMAND.name, DIVERSION.name
 FT3 = 0.3048**3  # m3 per ft3
 DAY = 86400.0
 JUNE_1 = 152 * DAY  # 1976/06/01 00:00, from START (1976 is a leap year)
@@ -72,26 +73,27 @@ def outputs(folder: Path) -> list[str]:
 
 def test_demands_are_found(model, tmp_path):
     m = start(model, tmp_path / "osv")
-    assert m.boundaries() == [{"kind": "demand", "reach": 5, "volume": None, "dataset": None, "member": None,
-                               "outdgt": 2, "exit": 2}]
+    assert m.demands() == [{"reach": 5, "exit": 2, "outdgt": 2, "volume": None, "dataset": None, "member": None}]
+    assert m.boundaries() == [] and BOUNDARY.name not in m.get_output_var_names()
     assert Q in m.get_input_var_names() and TOOK in m.get_output_var_names() and TOOK not in m.get_input_var_names()
-    assert m.get_var_grid(Q) == m.get_var_grid(TOOK) == 3
+    assert m.get_var_grid(Q) == m.get_var_grid(TOOK) == 3  # the first grid after RCHRES's: DEMAND10 has no inflows
     assert m.get_grid_size(3) == 1 and list(m.get_grid_x(3, np.empty(1))) == [5.0]
-    assert m.get_var_units(TOOK) == "m3 s-1"
+    assert m.get_var_units(Q) == m.get_var_units(TOOK) == "m3 s-1"
     assert np.isnan(get(m, Q)).all() and np.isnan(get(m, TOOK)).all()  # as built; no step computed yet
     m.update()
     assert get(m, TOOK)[0] == 0.0  # OUTDGT(2) is 0 as built
     m.finalize()
     w = start(model, tmp_path / "wdm", "DEMAND10W.UCI")
-    assert w.boundaries() == [{"kind": "demand", "reach": 5, "volume": "WDM1", "dataset": 140, "member": "CLND",
-                               "outdgt": 2, "exit": 2}]
+    assert w.demands() == [{"reach": 5, "exit": 2, "outdgt": 2, "volume": "WDM1", "dataset": 140, "member": "CLND"}]
     w.finalize()
-    # with reach inflows too (BOUND10's), the demands come after them
+    # with reach inflows too (BOUND10's): they keep grid 3, and the demands take grid 4
     with_demand(model, "BOTH10", entries=BOUND10_ENTRIES, files="both10")
     b = start(model, tmp_path / "both", "BOTH10.UCI")
-    assert [(x["kind"], x["reach"]) for x in b.boundaries()] == [("inflow", 1), ("inflow", 4), ("demand", 5)]
+    assert [x["reach"] for x in b.boundaries()] == [1, 4] and [x["reach"] for x in b.demands()] == [5]
+    assert b.get_var_grid(BOUNDARY.name) == 3 and b.get_var_grid(Q) == b.get_var_grid(TOOK) == 4
+    assert list(b.get_grid_x(4, np.empty(1))) == [5.0]
     b.update()
-    assert list(np.isnan(get(b, TOOK))) == [True, True, False]  # an inflow takes nothing
+    assert get(b, TOOK)[0] == 0.0
     b.finalize()
 
 
@@ -175,7 +177,7 @@ def test_a_negative_demand_is_refused(model, tmp_path):
 @pytest.mark.parametrize("uci", ["DEMAND10.UCI", "DEMAND10W.UCI"])
 def test_a_saved_run_with_a_demand_loads(model, tmp_path, uci):
     """Saved a day after a demand is set, in the reach's state or through its entry, and loaded: the demand is held,
-    and the run carries on as the saved one did. A state that holds another number of grid 3 values is refused."""
+    and the run carries on as the saved one did. A state that holds another number of demands is refused."""
     a = start(model, tmp_path / "a", uci)
     a.update_until(JUNE_1)
     a.set_value(Q, np.array([0.1 * FT3]))
@@ -188,11 +190,29 @@ def test_a_saved_run_with_a_demand_loads(model, tmp_path, uci):
     finish(b)
     assert compared(tmp_path / "a", tmp_path / "b", outputs(tmp_path / "a"), model / uci) == {"test.wdm": S}
     saved = tmp_path / "state" / "state.json"
-    saved.write_text(saved.read_text().replace('"inflows": [', '"inflows": [], "was": ['))
+    saved.write_text(saved.read_text().replace('"demands": [', '"demands": [], "was": ['))
     c = start(model, tmp_path / "c", uci)
-    with pytest.raises(ValueError, match="holds 0 reach inflows and demands that can be set, and this model has 1"):
+    with pytest.raises(ValueError, match="holds 0 reach outflow demands that can be set, and this model has 1"):
         c.load_state(tmp_path / "state")
     c.finalize()
+
+
+def test_a_state_saved_by_030_loads(model, tmp_path):
+    """hspf-bmi 0.3.0 found no demands, so a state it saved has none: it loads, with each demand as the UCI gives
+    it, and the run carries on as the saved one did."""
+    a = start(model, tmp_path / "a")
+    a.update_until(JUNE_1)
+    a.save_state(tmp_path / "state")
+    finish(a)
+    saved = tmp_path / "state" / "state.json"
+    state = json.loads(saved.read_text())
+    del state["demands"]
+    saved.write_text(json.dumps(state, indent=1) + "\n")
+    b = start(model, tmp_path / "b")
+    b.load_state(tmp_path / "state")
+    assert np.isnan(get(b, Q)).all()
+    finish(b)
+    assert compared(tmp_path / "a", tmp_path / "b", outputs(tmp_path / "a"), model / "DEMAND10.UCI") == {"test.wdm": S}
 
 
 def test_demands_left_as_built(model, tmp_path):
@@ -207,9 +227,9 @@ def test_demands_left_as_built(model, tmp_path):
     for uci in ("TWO10", "SHARED10", "TARGET10", "SUM10"):
         m = start(model, tmp_path / uci, f"{uci}.UCI")
         if uci == "SUM10":
-            assert [b["outdgt"] for b in m.boundaries()] == [2]
+            assert [b["outdgt"] for b in m.demands()] == [2]
         else:
-            assert m.boundaries() == [] and Q not in m.get_output_var_names(), uci
+            assert m.demands() == [] and Q not in m.get_output_var_names(), uci
             assert TOOK not in m.get_output_var_names(), uci
         m.finalize()
     t = start(model, tmp_path / "test10", "TEST10.UCI")

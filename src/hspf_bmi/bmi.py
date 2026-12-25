@@ -7,8 +7,8 @@ inspans) and lets HSPF go on. Nothing in HSPF is changed and nothing is restarte
 HSPF's unbroken results (docs/feasibility.md says where HSPF's own output depends on its inspan layout).
 
 The wrapper exposes the model as built. Its variables are the PERLND, IMPLND and RCHRES water states and fluxes the
-UCI's operations already compute, and the reach inflows the UCI already reads from a WDM file; it adds no operations,
-connections or time series, and changes no tables.
+UCI's operations already compute, the reach inflows the UCI already reads from a WDM file, and the reach outflow
+demands it already gives; it adds no operations, connections or time series, and changes no tables.
 """
 
 from __future__ import annotations
@@ -194,10 +194,11 @@ SPECS = [
 # builds one time series instruction for each such entry and applies its linear transform A*x + B to every value it
 # reads; setting A to 0 and B to the inflow makes the entry give that inflow, whatever its dataset holds
 BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_rate", True)
-# A reach's outflow demand can be set too, on the same grid: HYDR's OUTDGT(k), the time-varying component of the demand
-# of the exit whose ODGTFG is k (find_demands). What the demand took, the water that left through that exit over
-# HSPF's last step, is HYDR's OVOL; it can be less than the demand when the reach runs dry
-DIVERSION = Spec("diversion_water__volume_flow_rate", "RCHRES", "OVOL", "volume_rate")
+# A reach's outflow demand can be set too, on a grid of its own: HYDR's OUTDGT(k), the time-varying component of the
+# demand of the exit whose ODGTFG is k (find_demands), a rate. What the demand took, the water that left through that
+# exit over HSPF's last step, is HYDR's OVOL; it can be less than the demand when the reach runs dry
+DEMAND = Spec("channel_water__diversion_demand_volume_flow_rate", "RCHRES", "OUTDGT", "flow", True)
+DIVERSION = Spec("channel_water__diversion_volume_flow_rate", "RCHRES", "OVOL", "volume_rate")
 # words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
 TS_NCOMPS, TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 2, 3, 4, 5, 16, 135, 155
 TS_INPDAT = 195
@@ -206,7 +207,8 @@ UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3
          "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
          "areal_mass": "kg m-2", "areal_mass_rate": "kg m-2 s-1", "concentration": "kg m-3", "mass": "kg",
          "mass_rate": "kg s-1"}
-GRIDS = ["PERLND", "IMPLND", "RCHRES"]  # and grid 3, the reach inflows and demands that can be set, if the UCI has any
+# and then, where the UCI has any, a grid of the reach inflows that can be set and one of the outflow demands
+GRIDS = ["PERLND", "IMPLND", "RCHRES"]
 # NaN at time 0, before HSPF has computed a step
 FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
 
@@ -380,9 +382,9 @@ def read_uci(path: Path) -> dict:
 
 @dataclass(frozen=True)
 class Boundary:
-    """One point of grid 3. An inflow: an EXT SOURCES entry from a WDM file into ``RCHRES n INFLOW IVOL`` (or EXTNL
-    IVOL). A demand: a reach's OUTDGT(k), set through an EXT SOURCES entry from a WDM file into ``RCHRES n EXTNL
-    OUTDGT k`` or, where no time series gives it, in the reach's OSV."""
+    """A reach inflow or outflow demand that can be set. An inflow: an EXT SOURCES entry from a WDM file into
+    ``RCHRES n INFLOW IVOL`` (or EXTNL IVOL). A demand: a reach's OUTDGT(k), set through an EXT SOURCES entry from a
+    WDM file into ``RCHRES n EXTNL OUTDGT k`` or, where no time series gives it, in the reach's OSV."""
 
     reach: Operation
     key: int  # HSPF's time series instruction for the entry; 0 for a demand HSPF keeps in the OSV
@@ -390,7 +392,6 @@ class Boundary:
     dataset: int
     member: str
     original: tuple[int, ...]  # the instruction's LTRNFG, A and B words as HSPF built them, or OUTDGT(k) as HYDR-INIT
-    kind: str = "inflow"  # or "demand"
     outdgt: int = 0  # a demand's k
     exit: int = 0  # the exit whose demand it is (ODGTFG = k)
     word: int = 0  # a demand HSPF keeps in the OSV: OUTDGT(k)'s position in a dump (Engine.dump_flat)
@@ -475,7 +476,7 @@ def find_demands(engine: Engine, osv: dict, state: dict) -> list[Boundary]:
             ix = exits[0]
             if len(exits) > 1 or (s[w["ODFVFG"] + ix] != 0 and s[w["FUNCT"] + ix] == 4):
                 continue
-            demand = {"kind": "demand", "outdgt": k, "exit": ix + 1}
+            demand = {"outdgt": k, "exit": ix + 1}
             if s[w["ODGTFP"] + k - 1] <= 0:  # no time series gives it: HSPF keeps OUTDGT(k) in the OSV
                 found.append(Boundary(op, 0, "", 0, "", (int(s[w["OUTDGT"] + k - 1]),), **demand,
                                       word=engine.starts[op] + w["OUTDGT"] + k - 1))
@@ -614,7 +615,9 @@ class HspfBmi(Bmi):
     Grid 3, if the UCI has any, is the reach inflows it reads from a WDM file, one point per EXT SOURCES entry
     (``object_ids`` gives each one's reach, ``boundaries()`` its dataset): ``boundary_water__volume_flow_rate`` is
     NaN while an entry gives its dataset's values, and a value set holds from the next update until set again (NaN
-    gives the dataset back).
+    gives the dataset back). The next grid, if the UCI has any, is the reach outflow demands that can be set, one
+    point per demand (``demands()``): ``channel_water__diversion_demand_volume_flow_rate`` is set the same way, and
+    ``channel_water__diversion_volume_flow_rate`` is what each took.
     States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
     that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI
     (RCHRES by its UUNITS).
@@ -625,7 +628,7 @@ class HspfBmi(Bmi):
         self._vars: dict[str, _Var] = {}
         self._grids: list[list[Operation]] = []
         self._pending: dict[str, np.ndarray] = {}
-        self._boundaries: list[Boundary] = []
+        self._points: dict[str, list[Boundary]] = {}  # the inflows and demands that can be set, by variable
         self._stale = False
         self._raw: np.ndarray | None = None  # the OSV words the variables read, at this pause (Engine.gather)
         self._at_start = False
@@ -778,29 +781,26 @@ class HspfBmi(Bmi):
             idx = np.array([[starts[op] + w + j if a else 0 for j in range(k)] for op, a in zip(members, active)],
                            dtype=np.intp)
             self._vars[spec.name] = _Var(spec, g, np.full(len(members), np.nan), members, factor, active, idx, double)
-        self._boundaries = find_boundaries(self._engine) + find_demands(self._engine, self._osv, state)
-        if self._boundaries:
-            reaches = [b.reach for b in self._boundaries]
-            uu = self._osv["RCHRES"]["UUNITS"]["word"]
-
-            def factor(kind):
-                return np.array([_factor(kind(b), int(state[b.reach][uu - 1]), self._engine.delt)
-                                 for b in self._boundaries])
-
-            # an inflow is HSPF's volume per interval; a demand, OUTDGT, is a rate (ft3/s or m3/s)
+        # an inflow is HSPF's volume per interval (BOUNDARY's kind); a demand, OUTDGT, is a rate, ft3/s or m3/s
+        uu = self._osv["RCHRES"]["UUNITS"]["word"]
+        self._points = {}
+        for spec, points in ((BOUNDARY, find_boundaries(self._engine)),
+                             (DEMAND, find_demands(self._engine, self._osv, state))):
+            if not points:
+                continue
+            reaches = [b.reach for b in points]
             self._grids.append(reaches)
             g, n = len(self._grids) - 1, len(reaches)
-            self._vars[BOUNDARY.name] = _Var(BOUNDARY, g, np.full(n, np.nan), reaches,
-                                             factor(lambda b: "flow" if b.kind == "demand" else "volume_rate"),
-                                             np.ones(n, bool))
-            demand = np.array([b.kind == "demand" for b in self._boundaries])
-            if demand.any():
-                # what each demand took: its exit's OVOL; an inflow takes nothing, and reads NaN
+            factor = np.array([_factor(spec.kind, int(state[r][uu - 1]), self._engine.delt) for r in reaches])
+            self._vars[spec.name] = _Var(spec, g, np.full(n, np.nan), reaches, factor, np.ones(n, bool))
+            self._points[spec.name] = points
+            if spec is DEMAND:  # what each demand took: its exit's OVOL
                 ovol, starts = self._osv["RCHRES"]["OVOL"]["word"] - 1, self._engine.starts
-                idx = np.array([[starts[b.reach] + ovol + b.exit - 1 if b.exit else 0] for b in self._boundaries],
-                               dtype=np.intp)
-                self._vars[DIVERSION.name] = _Var(DIVERSION, g, np.full(n, np.nan), reaches,
-                                                  factor(lambda b: "volume_rate"), demand, idx)
+                idx = np.array([[starts[b.reach] + ovol + b.exit - 1] for b in points], dtype=np.intp)
+                factor = np.array([_factor(DIVERSION.kind, int(state[r][uu - 1]), self._engine.delt)
+                                   for r in reaches])
+                self._vars[DIVERSION.name] = _Var(DIVERSION, g, np.full(n, np.nan), reaches, factor,
+                                                  np.ones(n, bool), idx)
         # HSPF gives only the words the variables read, each once, rather than its whole OSV: for a large model the
         # OSV is tens of MB and the variables' words tens of kB. Each variable's rows then index those words; a row
         # whose section is off points at the first word, and reads NaN
@@ -813,17 +813,17 @@ class HspfBmi(Bmi):
             v.idx = np.where(v.active[:, None], np.searchsorted(flat, v.idx), 0)
 
     def boundaries(self) -> list[dict]:
-        """The reach inflows and outflow demands that can be set (grid 3), in the order of their values: each one's
-        kind ("inflow" or "demand") and reach, and the WDM dataset its EXT SOURCES entry reads (None for a demand HSPF
-        keeps in the reach's state); a demand's OUTDGT subscript and the exit whose demand it is."""
-        out = []
-        for b in self._boundaries:
-            d = {"kind": b.kind, "reach": b.reach.optno, "volume": b.volume or None, "dataset": b.dataset or None,
-                 "member": b.member or None}
-            if b.kind == "demand":
-                d.update(outdgt=b.outdgt, exit=b.exit)
-            out.append(d)
-        return out
+        """The reach inflows that can be set (grid 3), in the order of their values: each one's reach and the WDM
+        dataset its EXT SOURCES entry reads."""
+        return [{"reach": b.reach.optno, "volume": b.volume, "dataset": b.dataset, "member": b.member}
+                for b in self._points.get(BOUNDARY.name, [])]
+
+    def demands(self) -> list[dict]:
+        """The reach outflow demands that can be set (the grid of ``channel_water__diversion_demand_volume_flow_rate``),
+        in the order of their values: each one's reach, the exit whose demand it is, its OUTDGT subscript, and the
+        WDM dataset its EXT SOURCES entry reads (None where HSPF keeps the demand in the reach's state)."""
+        return [{"reach": b.reach.optno, "exit": b.exit, "outdgt": b.outdgt, "volume": b.volume or None,
+                 "dataset": b.dataset or None, "member": b.member or None} for b in self._points.get(DEMAND.name, [])]
 
     def _fresh(self) -> None:
         """Dump HSPF's state if it has run since the last dump. Dumping is put off until a value is asked for, so a
@@ -836,7 +836,7 @@ class HspfBmi(Bmi):
 
     def _value(self, var: _Var) -> np.ndarray:
         """A variable's values at this pause, as HSPF has them (values set since are in _pending)."""
-        if var.spec is BOUNDARY:  # set by the caller; HSPF's state doesn't have it, so nothing is dumped
+        if var.spec.name in self._points:  # set by the caller; nothing is dumped
             return var.value
         self._fresh()
         if var.spec.name not in self._decoded:
@@ -868,8 +868,8 @@ class HspfBmi(Bmi):
         setting a value back to what get_value gave leaves HSPF's state bit for bit as it was."""
         for name, new in self._pending.items():
             var = self._vars[name]
-            if var.spec is BOUNDARY:
-                self._write_boundaries(var, new)
+            if name in self._points:
+                self._write_boundaries(var, new, self._points[name])
                 continue
             info = self._osv[var.spec.optype][var.spec.word]
             old = self._value(var)
@@ -887,12 +887,12 @@ class HspfBmi(Bmi):
                     self._engine.set_word(*op.address(word), bits)
         self._pending.clear()
 
-    def _write_boundaries(self, var: _Var, new: np.ndarray) -> None:
+    def _write_boundaries(self, var: _Var, new: np.ndarray, points: list[Boundary]) -> None:
         """Set reach inflows and demands. Through a time series instruction, which HSPF reads again at the next
         inspan: A = 0 and B = the value in HSPF's units (an inflow's volume per interval, a demand's rate), with the
         transform switched on (LTRNFG), or the words HSPF built, for NaN. A demand HSPF keeps in the reach's state:
         OUTDGT(k), or the value HYDR-INIT gave it, for NaN."""
-        for i, b in enumerate(self._boundaries):
+        for i, b in enumerate(points):
             old, v = var.value[i], new[i]
             if old == v or (np.isnan(old) and np.isnan(v)):
                 continue
@@ -976,6 +976,7 @@ class HspfBmi(Bmi):
             "written": hashlib.sha256(written.tobytes()).hexdigest(),
             "pending": {name: _hex(v) for name, v in self._pending.items()},
             "inflows": _hex(self._vars[BOUNDARY.name].value) if BOUNDARY.name in self._vars else [],
+            "demands": _hex(self._vars[DEMAND.name].value) if DEMAND.name in self._vars else [],
         }
         out.mkdir(parents=True)
         written.tofile(out / "written.bin")
@@ -1018,8 +1019,9 @@ class HspfBmi(Bmi):
             self._stop()
             raise
         self._pending = {name: np.array([float.fromhex(x) for x in v]) for name, v in state["pending"].items()}
-        if BOUNDARY.name in self._vars:
-            self._vars[BOUNDARY.name].value[:] = [float.fromhex(x) for x in state["inflows"]]
+        for spec, key in ((BOUNDARY, "inflows"), (DEMAND, "demands")):
+            if spec.name in self._vars:
+                self._vars[spec.name].value[:] = [float.fromhex(x) for x in state[key]]
         self._stale = True
         for name in self._held:  # someone holds a get_value_ptr array: keep it current
             self._value(self._vars[name])
@@ -1054,11 +1056,14 @@ class HspfBmi(Bmi):
                              f"{self._step:g} s: HSPF's windows must be the same to repeat its run")
         if datetime.fromisoformat(state["start"]) != self._start:
             raise ValueError(f"{src} starts at {state['start']}, not {self._start.isoformat()}")
-        n = len(self._boundaries)
-        if len(state["inflows"]) != n:
-            raise ValueError(f"{src} holds {len(state['inflows'])} reach inflows and demands that can be set, and "
-                             f"this model has {n}: it was saved by hspf-bmi {state.get('hspf_bmi')}, which found "
-                             "other ones")
+        # hspf-bmi 0.3.0 found no demands and saved none: a state it saved holds each as the UCI gives it
+        n = {spec.name: len(self._points.get(spec.name, [])) for spec in (BOUNDARY, DEMAND)}
+        state.setdefault("demands", _hex(np.full(n[DEMAND.name], np.nan)))
+        for spec, key, what in ((BOUNDARY, "inflows", "reach inflows"), (DEMAND, "demands", "reach outflow demands")):
+            if len(state[key]) != n[spec.name]:
+                raise ValueError(f"{src} holds {len(state[key])} {what} that can be set, and this model has "
+                                 f"{n[spec.name]}: it was saved by hspf-bmi {state.get('hspf_bmi')}, which found "
+                                 "other ones")
         return state, written.reshape(-1, 5)
 
     def get_state(self) -> bytes:
@@ -1206,14 +1211,15 @@ class HspfBmi(Bmi):
         if len(np.unique(inds)) != len(inds):
             raise IndexError(f"{name}: an index is given more than once")
         # NaN has a meaning (below); an infinity, or a value HSPF's REAL can't hold in HSPF's own units, has none
-        real = var.spec is BOUNDARY or self._osv[var.spec.optype][var.spec.word]["type"] != "DOUBLE PRECISION"
+        real = var.spec.name in self._points or self._osv[var.spec.optype][var.spec.word]["type"] != "DOUBLE PRECISION"
         given = ~np.isnan(src)
         native = np.abs(src[given] / var.factor[inds][given])
         if np.isinf(src).any() or (real and np.any(native > F4_MAX)):
             raise ValueError(f"{name}: values must be finite, and within HSPF's single precision in its own units")
         if var.spec is BOUNDARY and np.any(src < 0):
-            raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach, "
-                             "and a demand takes water out")
+            raise ValueError(f"{name} cannot be negative: HSPF does not limit what an inflow takes out of a reach")
+        if var.spec is DEMAND and np.any(src < 0):
+            raise ValueError(f"{name} cannot be negative: a demand takes water out of its reach")
         # NaN, the value read there, is accepted where the section is off, and writes nothing
         off = [var.ops[i].optno for i, a, v in zip(inds, var.active[inds], src) if not a and not np.isnan(v)]
         if off:
