@@ -99,11 +99,11 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   set, so another model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the
   inflow set from the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
 - **Reach outflow demands** can be set, so another model can take water out of a reach: an exit whose time-varying
-  demand is HSPF's `OUTDGT`, at 0 as built, gives the demand set from the next update on, and
-  `diversion_water__volume_flow_rate` is what it took, less than the demand when the reach runs dry
-  ([docs/bmi.md](docs/bmi.md#reach-outflow-demands)).
+  demand is HSPF's `OUTDGT`, at 0 as built, gives the demand set from the next update on
+  (`channel_water__diversion_demand_volume_flow_rate`). What it took is `channel_water__diversion_volume_flow_rate`,
+  less than the demand when the reach runs dry ([docs/bmi.md](docs/bmi.md#reach-outflow-demands)).
 - **Grids:** one per operation type (0 PERLND, 1 IMPLND, 2 RCHRES), each operation a point, in the order HSPF runs
-  them, and grid 3 for the reach inflows and demands that can be set, when the UCI has any.
+  them, then a grid for the reach inflows that can be set and one for the outflow demands, when the UCI has any.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
 - **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, a time step that is not a

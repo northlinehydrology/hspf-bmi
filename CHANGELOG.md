@@ -5,16 +5,18 @@
 New:
 
 - Reach outflow demands can be set. Each `OUTDGT(k)`, the time-varying component of the demand of the one exit whose
-  `ODGTFG` is k, is a point of grid 3 after the reach inflows, `boundary_water__volume_flow_rate` (m3 s-1): NaN while
-  the UCI's demand holds, and a value set holds from the next update until it is set again. Where no time series
-  gives it, the wrapper writes it into the reach's OSV, as HSPF's special actions do, and NaN writes back the value
-  `HYDR-INIT` gave it; where an EXT SOURCES entry from a WDM file into `EXTNL OUTDGT k` gives it, through the entry's
-  transform, as for an inflow. A new output on the same grid, `diversion_water__volume_flow_rate`, is what each
-  demand took (its exit's `OVOL` over HSPF's last step), less than the demand when the reach runs dry. Left as built:
-  demands by category, an `OUTDGT(k)` several exits use, one `FUNCT` 4 makes a target volume, and one fed from
-  anywhere but a single WDM entry. `boundaries()` gives each point's kind, and a demand's k and exit.
-- A state that holds another number of grid 3 values than the model has is refused (a 0.3.0 state on a model with a
-  demand).
+  `ODGTFG` is k, is a point of a new grid after the reach inflows' (grid 3 with no inflows that can be set, grid 4
+  with them): `channel_water__diversion_demand_volume_flow_rate` (m3 s-1) is NaN while the UCI's demand holds, and a
+  value set holds from the next update until it is set again. Where no time series gives it, the wrapper writes it
+  into the reach's OSV, as HSPF's special actions do, and NaN writes back the value `HYDR-INIT` gave it; where an
+  EXT SOURCES entry from a WDM file into `EXTNL OUTDGT k` gives it, through the entry's transform, as for an inflow.
+  A new output on the same grid, `channel_water__diversion_volume_flow_rate`, is what each demand took (its exit's
+  `OVOL` over HSPF's last step), less than the demand when the reach runs dry. `demands()` gives each one's reach,
+  exit, k and WDM entry. Left as built: demands by category, an `OUTDGT(k)` several exits use, one `FUNCT` 4 makes a
+  target volume, and one fed from anywhere but a single WDM entry. The reach inflows, grid 3 and `boundaries()` are
+  as in 0.3.0.
+- A saved state holds the demands under `demands`. A 0.3.0 state has none and loads with each demand as the UCI
+  gives it; a state that holds another number of inflows or demands than the model has is refused.
 
 Tests and docs:
 

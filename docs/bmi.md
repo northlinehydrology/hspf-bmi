@@ -172,13 +172,15 @@ HSPF gives a reach up to five exits. Each exit's outflow demand is a function of
 column of its FTABLE (`ODFVFG`), a function of time, g(t) (`ODGTFG`), or both, combined as its `FUNCT` says: the
 smaller (1), the larger (2) or the sum (3) (`DEMAND` in `HRCHHYD.FOR`). The g(t) of an exit whose `ODGTFG` is k is
 the reach's `OUTDGT(k)`. HSPF takes it from a time series where the UCI gives one and otherwise keeps the value
-`HYDR-INIT` gave it, in the reach's OSV. Each `OUTDGT(k)` an exit uses is a demand that can be set: a point of grid 3,
-after the reach inflows, by reach in the order HSPF runs them. `boundary_water__volume_flow_rate` is the flow the
-demand asks for (m3 s-1), and `diversion_water__volume_flow_rate` is what it took: the water that left through its
-exit over HSPF's last step, divided by that step (`OVOL`), and NaN at an inflow. `boundaries()` gives each demand's
-reach, its k and its exit. While the reach can meet its demands, what a demand took is the demand. When it can't,
-HSPF empties the reach and meets the exits' demands in order as far as its water goes (`ROUTE`), and what a demand
-took is less.
+`HYDR-INIT` gave it, in the reach's OSV. Each `OUTDGT(k)` an exit uses is a demand that can be set: a point of a grid
+of its own, the one after the reach inflows' (grid 3 if the UCI has no inflows that can be set, grid 4 if it has),
+by reach in the order HSPF runs them. `channel_water__diversion_demand_volume_flow_rate` is the flow the demand asks
+for (m3 s-1), and `channel_water__diversion_volume_flow_rate` is what it took: the water that left through its exit
+over HSPF's last step, divided by that step (`OVOL`). `demands()` gives each demand's reach, its exit and its k, and
+for one from a WDM file that entry's file, dataset and member. While the reach can meet its demands, what a demand
+took is the demand. When it can't, HSPF empties the reach and meets the exits' demands in order as far as its water
+goes (`ROUTE`), and what a demand took is less. Both names are built from CSDMS process names on the reach's water
+(`docs/standard-names.md`). They say diversion because the exit may lead out of the model or to another reach.
 
 A demand is set in one of two ways:
 
@@ -195,9 +197,9 @@ The value is NaN while the UCI's demand holds. `tests/test_demands.py` checks th
 give the same run, what a demand took when the reach can and can't meet it, and that a saved run carries its demand.
 A demand cannot be negative.
 
-Left as built, with no point on grid 3: demands by category (`NCATS` above 0), whose `OUTDGT` HSPF sums from each
-category's; an `OUTDGT(k)` more than one exit uses, since each of them asks for all of it; one an exit combines with
-f(V) by `FUNCT` 4, which makes it a target volume rather than a rate; and one whose time series comes from a
+Left as built, with no point on the demands' grid: demands by category (`NCATS` above 0), whose `OUTDGT` HSPF sums from
+each category's; an `OUTDGT(k)` more than one exit uses, since each of them asks for all of it; one an exit combines
+with f(V) by `FUNCT` 4, which makes it a target volume rather than a rate; and one whose time series comes from a
 sequential or HEC-DSS file, from another operation, from more than one entry (HSPF adds them) or from one entry into
 several of the `OUTDGT`.
 

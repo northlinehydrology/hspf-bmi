@@ -54,7 +54,9 @@ A folder with two files:
   the SHA-256 of each file the run started from (the UCI's folder as `initialize` copied it, and HSPF's message
   file), the time step, START, the pause (its number from 0 and its time), how many words were written and the
   SHA-256 of `written.bin`. It also holds two sets of values: those set through the BMI since the pause and not yet
-  given to HSPF, and the reach inflows and demands still held (grid 3, under `inflows`).
+  given to HSPF, and the reach inflows and outflow demands still held (under `inflows` and `demands`). A state
+  hspf-bmi 0.3.0 saved has no `demands`, since that version found none: it loads with each demand as the UCI gives
+  it.
 - `written.bin`: each word written into HSPF's memory, in order, as five little-endian 32-bit integers: the pause it
   was written at, its kind (1 for an OSV word, 2 for a time series instruction's), the OSV record or instruction,
   the offset or word within it, and the word itself. That is 20 bytes per word.
@@ -144,8 +146,8 @@ coupling that sets 100 values each day for 10 years writes at most 365,000 words
   model's folder. Folders hspf-bmi made are not the model's files: a run folder, and a state saved inside the
   model's folder, which is not copied into run folders either.
 - A save to a folder that exists, and a save or a load before `initialize` or after `finalize`.
-- A state that holds another number of reach inflows and demands than the model has: one saved by hspf-bmi 0.3.0 on
-  a model with a demand, which that version did not find.
+- A state that holds another number of reach inflows, or of outflow demands, than the model has: one saved by a
+  version of hspf-bmi that found other ones.
 - A `written.bin` that is not the one saved with its `state.json`, a `state.json` without one of its keys, and bytes
   that are not `get_state`'s. `set_state` reads only the tar's `state/state.json` and `state/written.bin`, so
   nothing else in the bytes is written anywhere. Each is a `ValueError`, as every refused state is.
