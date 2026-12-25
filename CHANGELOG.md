@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+New:
+
+- PERLND's water budget store by store. Twelve new outputs (m s-1, each a mean over HSPF's last step): infiltration
+  (`INFIL`), the inflows to the upper zone, interflow storage, lower zone and active groundwater (`UZI`, `IFWI`,
+  `LZI`, `AGWI`), percolation from the upper zone (`PERC`), and actual ET from each place it is taken (`CEPE`,
+  `SURET`, `UZET`, `LZET`, `AGWET`, `BASET`), whose sum is `TAET`. HSPF's inflow to groundwater (GWI) is not in its
+  state; it is `AGWI` plus `IGWI`, which DEEPFR splits. `docs/standard-names.md` lists the names: one
+  (`soil_surface_water__infiltration_volume_flux`) is on the CSDMS registry.
+
+Tests and docs:
+
+- `tests/test_balance.py`: over each hourly step of TEST10's January to April, active groundwater changes by `AGWI`
+  less `AGWO`, `BASET` and `AGWET`, the lower zone by `LZI` less `LZET`, and the upper zone and interflow storage
+  together by `UZI` and `IFWI` less `PERC`, `UZET` and `IFWO`, each within 1e-6 of its terms; `TAET` is its parts;
+  `AGWI` plus `IGWI` is `PERC` plus `INFIL` less `LZI`. The upper zone and interflow close only as a pair: where
+  interflow storage and its inflow come to under 2e-5 inches, HSPF's INTFLW empties them into the upper zone, and
+  that move is none of its fluxes.
+- `docs/bmi.md` lists PERLND's lateral inflows, irrigation and snowpack as not yet exposed.
+
 ## 0.4.0 (2026-12-25)
 
 New:
