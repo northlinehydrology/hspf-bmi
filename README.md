@@ -89,7 +89,7 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
 - **Variables** are the states and fluxes of the ingroup's operations, in SI. Water: PERLND stores (canopy, surface,
   upper zone, interflow, lower zone, active groundwater) and fluxes (moisture supply, surface runoff, interflow,
   groundwater outflow, total outflow, deep percolation, potential and actual ET, the flows between the stores and
-  actual ET from each); IMPLND stores and fluxes; RCHRES
+  actual ET from each, and lateral inflows); IMPLND stores and fluxes; RCHRES
   volume, depth, outflow, inflow, precipitation and evaporation. Water quality: soil and outflow temperatures
   (PSTEMP, PWTGAS, IWTGAS) and a reach's water temperature and heat balance (HTRCH); land sediment (SEDMNT, SOLIDS)
   and a reach's sand, silt and clay (SEDTRN); dissolved oxygen and carbon dioxide in land outflows, and a reach's
