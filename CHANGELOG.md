@@ -10,6 +10,11 @@ New:
   `SURET`, `UZET`, `LZET`, `AGWET`, `BASET`), whose sum is `TAET`. HSPF's inflow to groundwater (GWI) is not in its
   state; it is `AGWI` plus `IGWI`, which DEEPFR splits. `docs/standard-names.md` lists the names: one
   (`soil_surface_water__infiltration_volume_flux`) is on the CSDMS registry.
+- PERLND's lateral inflows are outputs: to surface storage, the upper zone, interflow storage, the lower zone and
+  active groundwater (`SURLI`, `UZLI`, `IFWLI`, `LZLI`, `AGWLI`; `~lateral~incoming`, m s-1), from the UCI's EXT
+  SOURCES or an upslope segment through a MASS-LINK, and zero where neither gives one. With them a segment's balance
+  closes where a UCI routes water between segments, and each store's: `LZLI` joins percolation and infiltration
+  before HSPF splits them between the lower zone and groundwater, so GWI is `PERC` + `INFIL` + `LZLI` less `LZI`.
 
 Tests and docs:
 
@@ -18,8 +23,9 @@ Tests and docs:
   together by `UZI` and `IFWI` less `PERC`, `UZET` and `IFWO`, each within 1e-6 of its terms; `TAET` is its parts;
   `AGWI` plus `IGWI` is `PERC` plus `INFIL` less `LZI`. The upper zone and interflow close only as a pair: where
   interflow storage and its inflow come to under 2e-5 inches, HSPF's INTFLW empties them into the upper zone, and
-  that move is none of its fluxes.
-- `docs/bmi.md` lists PERLND's lateral inflows, irrigation and snowpack as not yet exposed.
+  that move is none of its fluxes. The whole segment's balance and each store's also run on LATR10, TEST10 with a
+  tenth of its rain added to PERLND 1 as each of its five lateral inflows through EXT SOURCES.
+- `docs/bmi.md` lists PERLND's irrigation and snowpack as not yet exposed.
 
 ## 0.4.0 (2026-12-25)
 
