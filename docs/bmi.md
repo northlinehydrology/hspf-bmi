@@ -140,9 +140,11 @@ HSPF's RCHRES `EXTNL` group lists the same input. The inflows are grid 3, one po
 them; a model whose UCI has none has neither the variable nor the grid. `object_ids(3)` gives each entry's reach (a
 reach with two entries appears twice), and `boundaries()` gives each one's reach, WDM file, dataset and member. Two
 entries from the same dataset into the same reach are refused at `initialize`: HSPF keeps the names of only the last
-(`FINSTR` in `HRINTS.FOR`) and the others write the same row, so the entry to be set can't be told from them. An entry
-to be set needs a dataset of its own. An entry into a reach whose HYDR section is off is not an inflow: nothing else
-in the reach reads `IVOL`, and HSPF builds no instruction for it.
+(`FINSTR` in `HRINTS.FOR`) and the others write the same row, so the entry to be set can't be told from them. That
+holds whether the first entry replaces the target or adds to it (`INMODE`: the first entry into an input nothing else
+writes replaces it, as for a headwater reach). An entry to be set needs a dataset of its own. An entry into a reach
+whose HYDR section is off is not an inflow: nothing else in the reach reads `IVOL`, and HSPF builds no instruction
+for it.
 
 The value is NaN while an entry gives its dataset's values, as the UCI has it. A value set holds from the next update
 until it is set again, the same in every HSPF step; NaN gives the dataset back. An inflow cannot be negative: HSPF

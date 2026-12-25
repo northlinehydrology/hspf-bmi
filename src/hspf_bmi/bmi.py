@@ -220,7 +220,7 @@ BOUNDARY = Spec("boundary_water__volume_flow_rate", "RCHRES", "IVOL", "volume_ra
 DEMAND = Spec("channel_water__diversion_demand_volume_flow_rate", "RCHRES", "OUTDGT", "flow", True)
 DIVERSION = Spec("channel_water__diversion_volume_flow_rate", "RCHRES", "OVOL", "volume_rate")
 # words of a time series instruction (COMMON /SCRTCH/ in HSPF's ctsin.inc), 1-based
-TS_NCOMPS, TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_A, TS_B = 2, 3, 4, 5, 16, 135, 155
+TS_NCOMPS, TS_VOLCOD, TS_FILE, TS_DELTAT, TS_LTRNFG, TS_INMODE, TS_A, TS_B = 2, 3, 4, 5, 16, 115, 135, 155
 TS_INPDAT = 195
 TS_SVOL, TS_SNUM, TS_SMEMN, TS_TVOL, TS_TNUM, TS_TGRPN, TS_TMEMN, TS_TMEMSB = 201, 203, 206, 211, 213, 214, 216, 218
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
@@ -443,9 +443,11 @@ def _wdm_entries(engine: Engine, op: Operation, index: int, groups: tuple[str, .
             mine.append((key, w))
     # HSPF keeps the names of only the last of several entries from one dataset into one target (HRINTS.FOR,
     # FINSTR). The others are the same instruction up to their factor (LTRNFG, A and B) and write the same row, so
-    # the entry to be set can't be told from them
+    # the entry to be set can't be told from them. The first entry into a target nothing else has written replaces
+    # it and the rest add to it (INMODE), so that word may differ too: a PERLND's lateral inflow, which no other
+    # source feeds, has a first entry that replaces
     same = np.ones(TS_A - 1, bool)
-    same[TS_LTRNFG - 1] = False
+    same[[TS_LTRNFG - 1, TS_INMODE - 1]] = False
     for _, w in mine:
         if any((u[: TS_A - 1] == w[: TS_A - 1])[same].all() for u in unnamed):
             raise ValueError(f"RCHRES {op.optno} reads {_text(w, TS_SVOL)} dataset {int(w[TS_SNUM - 1])} into "
