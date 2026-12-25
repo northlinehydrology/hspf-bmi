@@ -110,6 +110,12 @@ SPECS = [
     Spec("groundwater_layer~active_water__evapotranspiration_volume_flux", "PERLND", "AGWET", "depth_rate"),
     Spec("groundwater_layer~active_water~outgoing__evapotranspiration_volume_flux", "PERLND", "BASET",
          "depth_rate"),
+    # PERLND, section PWATER: lateral inflows, from EXT SOURCES or from an upslope segment through a MASS-LINK
+    Spec("land~pervious_surface_water~lateral~incoming__volume_flux", "PERLND", "SURLI", "depth_rate"),
+    Spec("soil_layer~upper_water~lateral~incoming__volume_flux", "PERLND", "UZLI", "depth_rate"),
+    Spec("soil_interflow_water~lateral~incoming__volume_flux", "PERLND", "IFWLI", "depth_rate"),
+    Spec("soil_layer~lower_water~lateral~incoming__volume_flux", "PERLND", "LZLI", "depth_rate"),
+    Spec("groundwater_layer~active_water~lateral~incoming__volume_flux", "PERLND", "AGWLI", "depth_rate"),
     # IMPLND, section IWATER
     Spec("land~impervious_surface_retention_water__depth", "IMPLND", "RETS", "depth", True),
     Spec("land~impervious_surface_water__depth", "IMPLND", "SURS", "depth", True),

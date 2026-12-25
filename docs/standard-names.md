@@ -4,7 +4,7 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Eight of the 116 are on it.
+so most names here are new: built by the rules, not on the registry. Eight of the 121 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES; it has `boundary_water__volume_flow_rate` only if its UCI reads a
@@ -28,11 +28,12 @@ Every input is also an output.
   alone. The canopy is the registry's `land_vegetation_canopy`; a reach's inflow and outflow are the registry's
   `channel_entrance_water_x-section` and `channel_exit_water_x-section`.
 - **The pervious land's water.** Each of PWATER's stores has its own inflow, outflows and evapotranspiration, so its
-  balance can be read store by store: active groundwater changes by AGWI less AGWO, BASET and AGWET; the lower zone
-  by LZI less LZET; the upper zone by UZI less PERC and UZET; interflow storage by IFWI less IFWO. TAET is CEPE +
-  SURET + UZET + LZET + AGWET + BASET. HSPF's inflow to groundwater (GWI) is not kept in its state; it is AGWI + IGWI.
-  Lateral inflows (SURLI, UZLI, IFWLI, LZLI, AGWLI) and irrigation add to these where a UCI has them, and are not yet
-  exposed (`docs/bmi.md`).
+  balance can be read store by store: active groundwater changes by AGWI and AGWLI less AGWO, BASET and AGWET; the
+  lower zone by LZI less LZET; the upper zone by UZI and UZLI less PERC and UZET; interflow storage by IFWI and IFWLI
+  less IFWO. TAET is CEPE + SURET + UZET + LZET + AGWET + BASET. HSPF's inflow to groundwater (GWI) is not kept in
+  its state; it is AGWI + IGWI, which is PERC + INFIL + LZLI less LZI. A lateral inflow (`~lateral~incoming`) is
+  water a segment takes from outside it, from EXT SOURCES or an upslope segment; the store-to-store inflows
+  (`~incoming`) are not. Irrigation adds to these where a UCI has it, and is not yet exposed (`docs/bmi.md`).
 - **Reach outflow demands.** A demand and what it took are quantities of the reach's water named by process, as a
   reach's evaporation is (`channel_water__evaporation_volume_flow_rate`). `diversion` and `demand` are both on
   CSDMS's list of process names, and a process goes before the base quantity. The demand is `diversion_demand`,
@@ -92,6 +93,11 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `soil_layer~lower_water__evapotranspiration_volume_flux` | out | m s-1 | new |  | PERLND PWATER `LZET` | evapotranspiration from the lower zone |
 | `groundwater_layer~active_water__evapotranspiration_volume_flux` | out | m s-1 | new |  | PERLND PWATER `AGWET` | evapotranspiration from active groundwater storage |
 | `groundwater_layer~active_water~outgoing__evapotranspiration_volume_flux` | out | m s-1 | new |  | PERLND PWATER `BASET` | evapotranspiration from active groundwater outflow (baseflow), taken before AGWO leaves |
+| `land~pervious_surface_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `SURLI` | lateral inflow to surface storage: from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
+| `soil_layer~upper_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `UZLI` | lateral inflow to the upper zone: from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
+| `soil_interflow_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `IFWLI` | lateral inflow to interflow storage: from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
+| `soil_layer~lower_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `LZLI` | lateral inflow to the lower zone (with percolation and infiltration, split between the lower zone and groundwater): from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
+| `groundwater_layer~active_water~lateral~incoming__volume_flux` | out | m s-1 | new | | PERLND PWATER `AGWLI` | lateral inflow to active groundwater: from the UCI's EXT SOURCES or an upslope segment through a MASS-LINK; zero where neither gives it |
 | `land~impervious_surface_retention_water__depth` | in, out | m | new | `land_surface_water__depth` | IMPLND IWATER `RETS` | retention storage |
 | `land~impervious_surface_water__depth` | in, out | m | new | `land_surface_water__depth` | IMPLND IWATER `SURS` | surface (overland flow) storage |
 | `land~impervious_surface_water__rain-and-snowmelt_volume_flux` | out | m s-1 | new | `atmosphere_water__precipitation_leq-volume_flux` | IMPLND IWATER `SUPY` | moisture supply: rain, or rain and snowmelt where SNOW is on |

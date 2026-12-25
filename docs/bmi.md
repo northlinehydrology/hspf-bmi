@@ -116,8 +116,7 @@ its end, without pausing, so that its output files are complete.
 - **Others.** PERLND's total sediment outflow (SOSED, above); storages HSPF keeps as concentration times volume
   (a reach's suspended sediment, dissolved oxygen, BOD and nutrients by mass), which are a variable times the reach's
   volume; the process terms of each balance (reaeration, decay, benthal flux, nitrification, volatilization and
-  others); outflow through each exit of a reach with several; PERLND's lateral inflows (SURLI, UZLI, IFWLI, LZLI,
-  AGWLI), irrigation (IRRIG) and snowpack (SNOW); sediment-associated ammonium and phosphate, and
+  others); outflow through each exit of a reach with several; PERLND's irrigation (IRRIG) and snowpack (SNOW); sediment-associated ammonium and phosphate, and
   atmospheric deposition of nutrients; and the PLANK, PHCARB, MSTLAY, PEST, NITR, PHOS and TRACER sections.
 
 ## Setting values
