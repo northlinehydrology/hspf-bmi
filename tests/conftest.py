@@ -99,6 +99,30 @@ def with_entries(folder: Path, name: str, entries: str = BOUND10_ENTRIES, base: 
     return folder / f"{name}.UCI"
 
 
+def with_demand(folder: Path, name: str, entries: str = "", action: str = "", files: str = "demand10",
+               flags: dict[int, str] | None = None) -> Path:
+    """TEST10 with a second exit on reach 5 whose demand is OUTDGT(2), as ``name``.UCI, its output files named
+    ``files``: GEN-INFO gives reach 5 two exits, and HYDR-PARM1 gives reach 5 a row of its own with ODGTFG 2 for
+    exit 2 (column 51), and ``flags``, by the column a flag ends in, as HSPF reads them: ODFVFG at 28 to 40, ODGTFG
+    at 48 to 60, FUNCT at 66 to 78. ``entries`` go into EXT SOURCES and ``action`` into a SPEC-ACTIONS block."""
+    lines = (folder / "TEST10.UCI").read_text().replace("test10.", f"{files}.").split("\n")
+    gen = next(i for i, ln in enumerate(lines) if ln.startswith("    5     LOWER KITTLE CREEK"))
+    assert lines[gen][34] == "1"  # NEXITS
+    lines[gen] = lines[gen][:34] + "2" + lines[gen][35:]
+    parm = next(i for i, ln in enumerate(lines) if ln.startswith("    2    5      1  1  1    4"))
+    row = list(("    5     " + lines[parm][10:]).ljust(78))
+    for col, flag in {51: "2", **(flags or {})}.items():
+        row[col - 1] = flag
+    lines[parm:parm + 1] = ["    2    4" + lines[parm][10:], "".join(row).rstrip()]
+    text = "\n".join(lines)
+    if entries:
+        text = text.replace("END EXT SOURCES", entries + "END EXT SOURCES", 1)
+    if action:
+        text = text.replace("\nEND RUN", f"\nSPEC-ACTIONS\n{action}\nEND SPEC-ACTIONS\nEND RUN", 1)
+    (folder / f"{name}.UCI").write_text(text)
+    return folder / f"{name}.UCI"
+
+
 def run_stock(folder: Path, uci: str) -> None:
     # HSPF's batch program reads the UCI file's name from standard input
     p = subprocess.run([str(STOCK)], cwd=folder, input=uci + "\n", text=True, capture_output=True, timeout=600)

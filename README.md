@@ -98,8 +98,12 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
 - **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`, or `EXTNL IVOL`) can be
   set, so another model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the
   inflow set from the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
+- **Reach outflow demands** can be set, so another model can take water out of a reach: an exit whose time-varying
+  demand is HSPF's `OUTDGT`, at 0 as built, gives the demand set from the next update on
+  (`channel_water__diversion_demand_volume_flow_rate`). What it took is `channel_water__diversion_volume_flow_rate`,
+  less than the demand when the reach runs dry ([docs/bmi.md](docs/bmi.md#reach-outflow-demands)).
 - **Grids:** one per operation type (0 PERLND, 1 IMPLND, 2 RCHRES), each operation a point, in the order HSPF runs
-  them, and grid 3 for the reach inflows that can be set, when the UCI has any.
+  them, then a grid for the reach inflows that can be set and one for the outflow demands, when the UCI has any.
 - **Names** follow CSDMS Standard Names; [docs/standard-names.md](docs/standard-names.md) lists every variable with
   the HSPF variable it comes from.
 - **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, a time step that is not a
@@ -156,7 +160,7 @@ file: over the 75 years, one hourly value moved by the tolerance changes two of 
 Cameron County UCI runs as published.
 
 Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_units.py`, `tests/test_inflows.py`,
-`tests/test_run_folders.py`, `tests/test_state.py`):
+`tests/test_demands.py`, `tests/test_run_folders.py`, `tests/test_state.py`):
 
 - values read through the BMI equal what HSPF printed for them: PERLND stores in English (TEST10) and metric (LATE11)
   units, and a reach's volume, depth and outflow (TEST10);
@@ -167,6 +171,10 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
 - a reach inflow set through the BMI is what HSPF adds to the reach, to single precision, whichever way HSPF reads the
   entry's dataset and through daily windows as well as hourly; NaN gives the dataset back, and entries left alone change
   nothing, bit for bit;
+- a reach outflow demand set through the BMI writes the files stock HSPF writes when its own special action sets the
+  same demand on the same date (TEST10 with a second exit on reach 5), whether the wrapper writes it into the reach's
+  state or into an entry's transform; what it took is the demand while the reach can meet it, and less once the
+  reach runs dry;
 - every water quality variable equals what HSPF printed for it (`tests/test_quality.py`, TEST07 and TEST10 stepped
   hourly): states at each month's and the year's end, and fluxes summed over each month and the year, to half a unit
   of the last printed digit;
@@ -182,8 +190,9 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
   (WDM and DSS files by series) and reads its values bit for bit: every standard model daily and hourly, saves at
   the run's start and end, values set before the save, and scenarios started from one saved warm-up.
 
-CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows (`tools/bmi_conformance.py`), and every
-variable name is checked against the pinned CSDMS Standard Names registry (`tests/test_standard_names.py`).
+CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows and an outflow demand
+(`tools/bmi_conformance.py`), and every variable name is checked against the pinned CSDMS Standard Names registry
+(`tests/test_standard_names.py`).
 
 ## Build HSPF
 

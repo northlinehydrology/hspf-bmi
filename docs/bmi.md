@@ -10,14 +10,16 @@ another. So it exposes what the UCI already has and builds nothing for a particu
 
 - **Variables are the states and fluxes the UCI's PERLND, IMPLND and RCHRES operations already compute**: water,
   temperature and heat, sediment, dissolved oxygen, carbon dioxide and BOD, and dissolved nutrients
-  (`docs/standard-names.md` lists them by section), and the reach inflows the UCI already reads from a WDM file.
-  Water stores, a reach's water temperature, land sediment storage and those inflows can be set; fluxes are outputs.
+  (`docs/standard-names.md` lists them by section), the reach inflows the UCI already reads from a WDM file, and
+  the reach outflow demands it already gives an exit. Water stores, a reach's water temperature, land sediment
+  storage and those inflows and demands can be set; fluxes are outputs.
 - **It adds no operations, connections, time series or tables, and changes no parameters.** If a coupling needs
   something the UCI does not have, the user builds it into the UCI first. For an inflow from another model, that is
   an EXT SOURCES entry into the reach's `INFLOW IVOL` from any WDM dataset that covers the run, with a factor of 0 so
-  that as built it adds nothing ([Reach inflows](#reach-inflows)).
+  that as built it adds nothing ([Reach inflows](#reach-inflows)); for a withdrawal, an exit whose demand is
+  `OUTDGT` at 0 ([Reach outflow demands](#reach-outflow-demands)).
 - **What it changes** is where HSPF's inspans end and, when a value is set, that one word of the operation's state,
-  or for an inflow that entry's transform. The user's folder is copied and never touched.
+  or for an inflow or demand from a WDM file that entry's transform. The user's folder is copied and never touched.
 - **What it refuses** is a run that windows cannot pause together: more than one ingroup, operations listed outside
   an INGRP block (HSPF runs each in an ingroup of its own), or a time step that is not a whole number of the
   ingroup's step. It also refuses windows that end inside a day where any PERLND but the last to run uses the IHM
@@ -164,16 +166,59 @@ Left to the user:
   not check for one.
 - Entries from sequential or HEC-DSS files are not inflows the wrapper can set.
 
+## Reach outflow demands
+
+HSPF gives a reach up to five exits. Each exit's outflow demand is a function of the reach's volume, f(V), from a
+column of its FTABLE (`ODFVFG`), a function of time, g(t) (`ODGTFG`), or both, combined as its `FUNCT` says: the
+smaller (1), the larger (2) or the sum (3) (`DEMAND` in `HRCHHYD.FOR`). The g(t) of an exit whose `ODGTFG` is k is
+the reach's `OUTDGT(k)`. HSPF takes it from a time series where the UCI gives one and otherwise keeps the value
+`HYDR-INIT` gave it, in the reach's OSV. Each `OUTDGT(k)` an exit uses is a demand that can be set: a point of a grid
+of its own, the one after the reach inflows' (grid 3 if the UCI has no inflows that can be set, grid 4 if it has),
+by reach in the order HSPF runs them. `channel_water__diversion_demand_volume_flow_rate` is the flow the demand asks
+for (m3 s-1), and `channel_water__diversion_volume_flow_rate` is what it took: the water that left through its exit
+over HSPF's last step, divided by that step (`OVOL`). `demands()` gives each demand's reach, its exit and its k, and
+for one from a WDM file that entry's file, dataset and member. While the reach can meet its demands, what a demand
+took is the demand. When it can't, HSPF empties the reach and meets the exits' demands in order as far as its water
+goes (`ROUTE`), and what a demand took is less. Both names are built from CSDMS process names on the reach's water
+(`docs/standard-names.md`). They say diversion because the exit may lead out of the model or to another reach.
+
+A demand is set in one of two ways:
+
+- Where no time series gives `OUTDGT(k)`, the wrapper writes the demand into the reach's OSV at the pause before the
+  next update, and HSPF keeps it until it is set again; NaN writes back the value `HYDR-INIT` gave it. HSPF's own
+  special actions set `OUTDGT` the same way. For a withdrawal from another model, the UCI gives the exit an
+  `ODGTFG` and leaves `OUTDGT(k)` at 0 in `HYDR-INIT`, so that as built nothing leaves through it.
+- Where an EXT SOURCES entry from a WDM file into the reach's `EXTNL OUTDGT k` gives it, through that entry's time
+  series instruction, as for an inflow: `A` is 0 and `B` the demand in HSPF's units (ft3/s for an English reach,
+  m3/s for a metric one), and NaN puts back the words HSPF built.
+
+The value is NaN while the UCI's demand holds. `tests/test_demands.py` checks that a demand set at the pause before
+1976/06/01 writes the files stock HSPF writes with a special action that sets it on that date, that the two ways
+give the same run, what a demand took when the reach can and can't meet it, and that a saved run carries its demand.
+A demand cannot be negative.
+
+Left as built, with no point on the demands' grid: demands by category (`NCATS` above 0), whose `OUTDGT` HSPF sums from
+each category's; an `OUTDGT(k)` more than one exit uses, since each of them asks for all of it; one an exit combines
+with f(V) by `FUNCT` 4, which makes it a target volume rather than a rate; and one whose time series comes from a
+sequential or HEC-DSS file, from another operation, from more than one entry (HSPF adds them) or from one entry into
+several of the `OUTDGT`.
+
+Left to the user:
+
+- The value set is g(t). Where the exit also has f(V), its demand is what `FUNCT` makes of the two.
+- A special action in the UCI that changes `OUTDGT(k)`, or the entry's factor, would overwrite the demand set. The
+  wrapper does not check for one.
+
 ## Saving and loading
 
-`save_state(path)` saves the run at a pause to a folder and returns its path. `load_state(path)` replaces the run of
-an `HspfBmi` initialized from the same model with the saved one. The loaded run carries on exactly as the saved run
-would have. `get_state()` and `set_state(bytes)` do the same with the folder as bytes. Values set since the pause and
-reach inflows held are saved with the run. The state is the run that reached the pause: a load runs HSPF from START
-to the saved pause again, in the same windows and with the same values set. That takes HSPF's own run time to there.
-A state is refused for another HSPF build, UCI, set of model files, time step or START. A save or a load is refused
-once a file in the model's folder has changed since `initialize`; a state saved inside that folder is not one of its
-files, as a run folder is not. If HSPF fails while it repeats the run, the model is left finalized. `docs/state.md`
+`save_state(path)` saves the run at a pause to a folder and returns its path. `load_state(path)` replaces the run of an
+`HspfBmi` initialized from the same model with the saved one. The loaded run carries on exactly as the saved run would
+have. `get_state()` and `set_state(bytes)` do the same with the folder as bytes. Values set since the pause and the
+reach inflows and demands held are saved with the run. The state is the run that reached the pause: a load runs HSPF
+from START to the saved pause again, in the same windows and with the same values set. That takes HSPF's own run time to
+there. A state is refused for another HSPF build, UCI, set of model files, time step or START. A save or a load is
+refused once a file in the model's folder has changed since `initialize`; a state saved inside that folder is not one of
+its files, as a run folder is not. If HSPF fails while it repeats the run, the model is left finalized. `docs/state.md`
 gives the choice, the tests and the costs.
 
 ## Cost of a pause
@@ -181,7 +226,8 @@ gives the choice, the tests and the costs.
 The wrapper reads HSPF's state only when a value is asked for: a run stepped with nothing read writes nothing at its
 pauses. At `initialize` it gives HSPF the OSV address of every word its variables use (the hooks' `want` command). A
 read has HSPF write only those words, through a file in the run folder (`gather`), and each variable is decoded from
-them when it is first asked for at that pause. Setting and reading reach inflows reads nothing from HSPF.
+them when it is first asked for at that pause. Setting and reading reach inflows and demands reads nothing from
+HSPF; what a demand took is read like any other output.
 
 TEST10 stepped hourly over its year (8,784 pauses) took 0.7 s with nothing read and 1.6 s with one variable read at
 every pause. Reading the whole OSV at each pause, as 0.2.0 did, took 9.9 s. On the Salinas Valley model's upper half

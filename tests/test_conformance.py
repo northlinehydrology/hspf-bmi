@@ -1,5 +1,5 @@
-"""CSDMS's bmi-tester, every stage, on BOUND10 (TEST10 with reach inflows that can be set; tools/bmi_conformance.py), as a subprocess: bmi-tester runs pytest
-itself."""
+"""CSDMS's bmi-tester, every stage, on BOTH10 (TEST10 with reach inflows and an outflow demand that can be set;
+tools/bmi_conformance.py), as a subprocess: bmi-tester runs pytest itself."""
 
 from __future__ import annotations
 
