@@ -13,11 +13,13 @@
 #                         and the main program fortran/hspf_bmi_main.f90 (HSPFBAT's calls, UCI name as argument)
 #   <build>/hspfmsg.wdm   HSPF's message file, from the source
 #   <build>/osvmap.json   where each variable sits in an operation's OSV (tools/osvmap.py)
-#   <build>/BUILD.txt     source, checksum, compiler and flags
+#   <build>/BUILD.txt     source, checksum, compiler, flags and whether the build has HEC-DSS
 #
-# With HSPFBMI_DSS=1, both programs read and write HEC-DSS files: they link RESPEC's HSPDSS library and the HEC-DSS
-# library in RESPEC's source (lib3.0/SRC/hec) in place of HSPNODSS, and the build also writes <build>/dssdump, which
-# prints a DSS file's time series (docs/hecdss.md).
+# HEC-DSS (HSPFBMI_DSS): both programs read and write HEC-DSS files when they link RESPEC's HSPDSS library and the
+# HEC-DSS library in RESPEC's source (lib3.0/SRC/hec) in place of HSPNODSS; the build then also writes
+# <build>/dssdump, which prints a DSS file's time series (docs/hecdss.md). Unset (the default), the build tries it and,
+# if that library doesn't compile or link with this compiler, builds without it and says so. HSPFBMI_DSS=1 requires
+# it (the build fails instead), and HSPFBMI_DSS=0 leaves it out.
 #
 # Needs bash, curl, tar, Python 3 ($HSPFBMI_PYTHON, else python3 or python) and gfortran. On Windows, an MSYS2 or
 # Git bash with gfortran on the PATH; the programs are hspf.exe.
@@ -37,7 +39,9 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=.exe ;; *) EXE= ;; esac
 # legacy argument checking has no formatted I/O, and the runtime's I/O options come from the main program.
 FFLAGS=${FFLAGS:--O2 -fno-automatic -fallow-argument-mismatch -w}
 read -r -a FF <<< "$FFLAGS"   # the flags as words; every path below is quoted, so the build folder may have spaces
-DSS=${HSPFBMI_DSS:-0}
+DSS=${HSPFBMI_DSS:-auto}
+case "$DSS" in 0|1|auto) ;; *) echo "HSPFBMI_DSS is 0, 1 or unset; got $DSS" >&2; exit 1 ;; esac
+DSS_NOTE=""
 
 mkdir -p "$B/download"
 TGZ="$B/download/FORTRAN-$TAG.tar.gz"
@@ -81,9 +85,10 @@ hec_skip() {
 }
 
 shopt -s nullglob
-LIBS="HSPF125 HSPNODSS WDM ADWDM UTIL AIDE"
-[ "$DSS" = 1 ] && LIBS="HSPF125 HSPDSS WDM ADWDM UTIL AIDE hec"
-for d in $LIBS; do
+# compile_lib <library>: each of its files into $B/obj/<library>, then lib<library>.a; returns 1 (with the compiler's
+# message on stderr) if a file doesn't compile
+compile_lib() {
+  local d=$1
   mkdir -p "$B/obj/$d"
   ex=""
   [ -f "$S/$d/exclude.lis" ] && ex=$(tr 'A-Z' 'a-z' < "$S/$d/exclude.lis" | tr -d '\r')
@@ -107,13 +112,30 @@ for d in $LIBS; do
       if ! "$FC" "${FF[@]}" -std=legacy "${inc[@]}" -c "$f" -o "$o" 2> "$o.err"; then
         echo "failed to compile $d/$b:" >&2
         cat "$o.err" >&2
-        exit 1
+        return 1
       fi
       echo "  -std=legacy: $d/$b"
     fi
   done
   ar rcs "$B/obj/lib$d.a" "$B/obj/$d"/*.o
-done
+}
+
+# without_dss <why>: under the default, carry on without HEC-DSS; under HSPFBMI_DSS=1, fail
+without_dss() {
+  if [ "$DSS" = 1 ]; then
+    echo "HEC-DSS: $1 (HSPFBMI_DSS=1 requires it; unset HSPFBMI_DSS to build without it)" >&2
+    exit 1
+  fi
+  DSS=0
+  DSS_NOTE=" ($1)"
+  echo "HEC-DSS left out: $1; the build carries on without it, and models that read or write DSS files won't run" >&2
+}
+
+if [ "$DSS" != 0 ]; then   # HEC-DSS first, so the rest is built once either way
+  if compile_lib hec && compile_lib HSPDSS; then DSS=1; else without_dss "its library didn't compile"; fi
+fi
+if [ "$DSS" = 0 ]; then compile_lib HSPNODSS || exit 1; fi
+for d in HSPF125 WDM ADWDM UTIL AIDE; do compile_lib "$d" || exit 1; done
 
 DRV="$B/obj/drv"
 mkdir -p "$DRV"
@@ -130,18 +152,22 @@ mkdir -p "$DRV"
 "$FC" "${FF[@]}" -I"$DRV" -J "$DRV" -c "$ROOT/fortran/hspf_bmi_hooks.f90" -o "$DRV/hspf_bmi_hooks.o"
 "$FC" "${FF[@]}" -I"$DRV" -c "$ROOT/fortran/hspf_bmi_main.f90" -o "$DRV/hspf_bmi_main.o"
 
-A=()
-for d in $LIBS; do A+=("$B/obj/lib$d.a"); done
 rm -f "$B/dssdump$EXE"
 if [ "$DSS" = 1 ]; then
   # Lahey's TIME and DATE, which the HEC-DSS library calls to stamp its writes
   "$FC" "${FF[@]}" -c "$ROOT/fortran/lahey_time.f90" -o "$DRV/lahey_time.o"
   ar rcs "$B/obj/liblahey.a" "$DRV/lahey_time.o"
-  A+=("$B/obj/liblahey.a")
   "$FC" "${FF[@]}" -c "$ROOT/fortran/dssdump.f90" -o "$DRV/dssdump.o"
   "$FC" -o "$B/dssdump$EXE" "$DRV/dssdump.o" "$B/obj/libhec.a" "$B/obj/liblahey.a" 2>&1 | grep -v 'ld: warning' || true
-  test -x "$B/dssdump$EXE"
+  if [ ! -x "$B/dssdump$EXE" ]; then   # the library compiled but doesn't link: the stubs in its place
+    without_dss "its library didn't link"
+    compile_lib HSPNODSS || exit 1
+  fi
 fi
+if [ "$DSS" = 1 ]; then LIBS="HSPF125 HSPDSS WDM ADWDM UTIL AIDE hec"; else LIBS="HSPF125 HSPNODSS WDM ADWDM UTIL AIDE"; fi
+A=()
+for d in $LIBS; do A+=("$B/obj/lib$d.a"); done
+[ "$DSS" = 1 ] && A+=("$B/obj/liblahey.a")
 # the WDM writer (hspf_bmi.wdm): a small program on RESPEC's WDM library, linked as HSPF is
 rm -f "$B/hspf-bmi-wdm$EXE"
 "$FC" "${FF[@]}" -c "$ROOT/fortran/hspf_bmi_wdm.f90" -o "$DRV/hspf_bmi_wdm.o"
@@ -172,7 +198,7 @@ cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
   echo "hspf: $(grep -h 'Version' "$D/versn.inc" | sed "s/.*-- //;s/'//")"
   echo "compiler: $("$FC" --version | head -1)"
   echo "fflags: $FFLAGS"
-  if [ "$DSS" = 1 ]; then echo "hec-dss: yes (HSPDSS and lib3.0/SRC/hec)"; else echo "hec-dss: no (HSPNODSS)"; fi
+  if [ "$DSS" = 1 ]; then echo "hec-dss: yes (HSPDSS and lib3.0/SRC/hec)"; else echo "hec-dss: no (HSPNODSS)$DSS_NOTE"; fi
   echo "platform: $(uname -sm)"
 } > "$B/BUILD.txt"
 cat "$B/BUILD.txt"
