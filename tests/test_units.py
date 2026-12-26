@@ -85,6 +85,35 @@ def test_every_kind_has_an_si_unit():
     assert UNITS == {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
                      "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
                      "areal_mass": "kg m-2", "areal_mass_rate": "kg m-2 s-1", "concentration": "kg m-3",
-                     "mass": "kg", "mass_rate": "kg s-1"}
+                     "mass": "kg", "mass_rate": "kg s-1", "length_rate": "m s-1", "air_temperature": "degC",
+                     "air_temperature_f": "degC", "mile_rate": "m s-1", "metre_rate": "m s-1",
+                     "radiation": "W m-2", "tenths": "1"}
     for kind in UNITS:
         assert _factor(kind, 1, 60) > 0 and _factor(kind, 2, 60) > 0
+
+
+MILE = 1609.344  # m, exactly (international mile)
+
+
+@pytest.mark.parametrize("delt", [1, 15, 60, 1440])
+def test_meteorological_inputs_follow_hspfs_time_series_tables(delt):
+    """PERLND and IMPLND read precipitation and potential ET in inches, temperatures in deg F, wind in miles and
+    solar radiation in langleys, per interval, in both unit systems; RCHRES reads precipitation and potential
+    evaporation in ft (English) or m (metric), temperatures in deg C, wind in m and solar radiation in langleys per
+    interval, and cloud cover in tenths (PERLNDTS.SEQ, IMPLNDTS.SEQ, RCHRESTS.SEQ)."""
+    from hspf_bmi.bmi import _offset
+
+    s, f, off = delt * 60, "air_temperature_f", _offset("air_temperature_f")
+    for uunits in (1, 2):
+        assert _factor("depth_rate", uunits, delt) == pytest.approx(INCH / s, rel=1e-15)
+        assert _factor(f, uunits, delt) * 212 + off == pytest.approx(100)
+        assert _factor(f, uunits, delt) * 32 + off == pytest.approx(0, abs=1e-12)
+        assert _factor("air_temperature", uunits, delt) == 1.0 and _offset("air_temperature") == 0.0
+        assert _factor("mile_rate", uunits, delt) == pytest.approx(MILE / s, rel=1e-15)
+        assert _factor("metre_rate", uunits, delt) == pytest.approx(1 / s, rel=1e-15)
+        assert _factor("radiation", uunits, delt) == pytest.approx(10 * KCAL / s, rel=1e-15)
+        assert _factor("tenths", uunits, delt) == 0.1
+    assert _factor("length_rate", 1, delt) == pytest.approx(FOOT / s, rel=1e-15)
+    assert _factor("length_rate", 2, delt) == pytest.approx(1 / s, rel=1e-15)
+    # a langley is 41840 J m-2 by definition; HSPF's 10 kcal/m2 is within 0.07% of it
+    assert _factor("radiation", 1, 1) * 60 == pytest.approx(41840, rel=1e-3)
