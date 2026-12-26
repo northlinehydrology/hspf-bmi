@@ -212,6 +212,25 @@ CSDMS's bmi-tester passes every stage on TEST10 with two reach inflows and an ou
 (`tools/bmi_conformance.py`), and every variable name is checked against the pinned CSDMS Standard Names registry
 (`tests/test_standard_names.py`).
 
+## Writing a WDM file
+
+HSPF reads its meteorological inputs from WDM files. `hspf-bmi wdm` writes a CSV's columns into one, each as a new
+dataset, with RESPEC's own WDM library, the one HSPF reads with. The build includes a small program on that library,
+`hspf-bmi-wdm`, so no Windows tools are needed:
+
+```bash
+hspf-bmi wdm forcing.csv model.wdm --dsn PREC=101 --dsn PETINP=102
+```
+
+The CSV's first column holds the times, evenly spaced, from a minute to a day apart. They are the ends of the
+intervals, as HSPF dates them (`1976-01-01 01:00` is 1976's first hour, and `24:00` is read as the next day's 00:00),
+or their starts with `--times start`. The values go in as given, in single precision. They must be in the units the
+UCI's EXT SOURCES entry expects (its ENGL or METR, factor and transformation). Each dataset is made the way HSPF makes
+a missing output dataset (`HRINWDM.FOR`), with the column's first four characters as its TSTYPE; a dataset number
+the file already has is refused. From Python, `hspf_bmi.wdm.write_csv` does the same, and `write_wdm` writes arrays.
+`tests/test_wdm.py` writes an hourly year of precipitation and potential ET, points TEST10's segment at them, and
+checks through the wrapper's meteorological inputs that HSPF read every hour's value to the bit.
+
 ## Build HSPF
 
 ```bash
@@ -220,7 +239,8 @@ tools/build_hspf.sh      # or, from an installed package: hspf-bmi build
 
 The build needs bash, curl, tar, Python 3 and gfortran (GCC 13 in CI, 16 on macOS) and writes `build/` (not in the
 repository; `hspf-bmi build` writes the same to `HSPFBMI_HOME` or the platform's data folder): `stock/hspf`,
-`step/hspf`, HSPF's message file, the OSV map and RESPEC's source with its test models. On Windows it runs in an MSYS2
+`step/hspf`, the WDM writer `hspf-bmi-wdm`, HSPF's message file, the OSV map and RESPEC's source with its test
+models. On Windows it runs in an MSYS2
 or Git bash with gfortran on the PATH. HEC-DSS is left out unless `HSPFBMI_DSS=1` is set; then both programs read
 and write DSS files through the HEC-DSS library in RESPEC's source ([docs/hecdss.md](docs/hecdss.md)). On macOS the
 build fails if the linker leaves any of HSPF's COMMON blocks short (`tools/check_commons.py`, docs/real-models.md).
