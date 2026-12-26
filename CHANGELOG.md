@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+New:
+
+- Fluxes as means over the whole update: with `fluxes = "update"` in the configuration, every flux HSPF keeps as a
+  total over its interval (water, heat, sediment and dissolved substances, and what a demand took) is its sum over the
+  update's HSPF steps, added in float64 in step order after conversion to SI, divided by the number of steps, for any
+  `time_step` that is a whole number of HSPF's. HSPF pauses at each of its steps, so it runs in the inspans of a run
+  stepped every step. A reach's step-end outflow rate, temperatures and concentrations stay the values at the pause.
+  The default, `fluxes = "step"`, is unchanged.
+
 ## 0.5.0 (2026-12-25)
 
 New:

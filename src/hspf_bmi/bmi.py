@@ -236,6 +236,12 @@ UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3
 GRIDS = ["PERLND", "IMPLND", "RCHRES"]
 # NaN at time 0, before HSPF has computed a step
 FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
+# Fluxes HSPF keeps as a total over its interval, which with fluxes = "update" are summed over the update's steps. A
+# reach's step-end outflow rate (RO, "flow") is not a total, and the demands are values set
+SUMMED = {"depth_rate", "volume_rate", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
+# what a flux is a mean over: HSPF's last step, or the whole update (configuration key fluxes)
+FLUX_MODES = ("step", "update")
+LAYERS = 5  # the most words a variable sums (PERLND's canopy layers)
 
 
 def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
@@ -665,8 +671,9 @@ class HspfBmi(Bmi):
     lateral inflows it reads from a WDM file, one point per EXT SOURCES entry (``laterals()``):
     ``boundary_water__volume_flux`` is set the same way.
     States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
-    that step's end, HSPF's RO, has a name of its own). Fluxes are NaN at time 0. HSPF's internal units become SI
-    (RCHRES by its UUNITS).
+    that step's end, HSPF's RO, has a name of its own), or with ``fluxes = "update"`` in the configuration, means
+    over the whole update: HSPF then pauses at each of its own steps and the wrapper sums each flux over the update's
+    steps. Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its UUNITS).
     """
 
     def __init__(self):
@@ -680,6 +687,8 @@ class HspfBmi(Bmi):
         self._at_start = False
         self._decoded: set[str] = set()  # variables decoded from _raw
         self._held: set[str] = set()  # variables someone holds a get_value_ptr array of
+        self._sums: np.ndarray | None = None  # fluxes = "update": each summed flux's mean over the last update
+        self._sum_steps = 0  # and how many HSPF steps that update had
 
     # ---- setup
 
@@ -698,6 +707,10 @@ class HspfBmi(Bmi):
                                     "$HSPFBMI_HSPF)")
         msg = (here / cfg.get("message_file", hspf.parent.parent / "hspfmsg.wdm")).resolve()
         self._step = float(cfg.get("time_step", 86400))
+        self._fluxes = cfg.get("fluxes", "step")
+        if self._fluxes not in FLUX_MODES:
+            raise ValueError(f"fluxes = {self._fluxes!r}: give \"step\" (a flux is a mean over HSPF's last step) or "
+                             "\"update\" (a mean over the whole update)")
 
         info = read_uci(uci)
         if info["outside"]:
@@ -712,6 +725,9 @@ class HspfBmi(Bmi):
             raise ValueError(f"time_step {self._step:g} s is not a whole number of the ingroup's INDELT "
                              f"({indelt} min)")
         self._start, self._end, self._indelt = info["start"], info["end"], indelt
+        # HSPF's window: the update, or with fluxes = "update" each of HSPF's own steps, so that each step's fluxes
+        # can be read and summed over the update
+        self._window = indelt if self._fluxes == "update" else int(self._step // 60)
         self._uci, self._hspf, self._msg = uci, hspf, msg
         self._run_dir_asked = (here / cfg.get("run_dir", f"runs/{uci.stem.lower()}")).resolve()
         # the files the run starts from, by size and time, before HSPF runs: save_state and load_state check them
@@ -745,19 +761,22 @@ class HspfBmi(Bmi):
         if not (run_dir / "hspfmsg.wdm").exists():
             shutil.copy2(self._msg, run_dir / "hspfmsg.wdm")
         self._run_dir = run_dir
-        engine = Engine(self._hspf, run_dir, self._uci.name, int(self._step // 60))
+        engine = Engine(self._hspf, run_dir, self._uci.name, self._window)
         try:
             if engine.delt != self._indelt:
                 raise HspfError(f"HSPF reports a {engine.delt}-minute step; the UCI says {self._indelt}")
             if engine.pause.time != self._start:
                 raise HspfError(f"HSPF's first pause is at {engine.pause.time}, not START {self._start}")
-            split = ihm_split_by_windows(engine, self._osv, engine.dump(), self._step, self._start)
+            split = ihm_split_by_windows(engine, self._osv, engine.dump(), self._window * 60.0, self._start)
             if split:
+                how = ("fluxes = \"update\" pauses HSPF at each of its steps, which end inside a day; use fluxes = "
+                       "\"step\" with a time_step of whole days, with START at midnight"
+                       if self._fluxes == "update" else
+                       "Use a time_step of whole days, with START at midnight")
                 raise ValueError(f"PERLND {', '.join(map(str, split))} use HSPF's IHM lower-zone ET (VLE 2 or 3), "
                                  "whose daily ratio HSPF keeps outside each segment's state: windows that end inside "
                                  "a day would let another PERLND's ratio reach them "
-                                 "(docs/upstream-issue-etlzon-lzrat.md). Use a time_step of whole days, with START "
-                                 "at midnight")
+                                 f"(docs/upstream-issue-etlzon-lzrat.md). {how}")
             first = first_wdm_read_misplaced(engine)
         except BaseException:
             engine.kill()
@@ -859,6 +878,21 @@ class HspfBmi(Bmi):
         self._flat = flat
         for v in read:
             v.idx = np.where(v.active[:, None], np.searchsorted(flat, v.idx), 0)
+        # fluxes = "update": every summed flux's words in one array, a row per operation padded to LAYERS words, so
+        # one step's values come from one gather in a few array operations; each variable is a slice of the rows
+        self._summed: dict[str, slice] = {}
+        rows, mask, factor, n = [], [], [], 0
+        for v in read:
+            if v.spec.kind in SUMMED:
+                k = v.idx.shape[1]
+                rows.append(np.pad(v.idx, ((0, 0), (0, LAYERS - k))))
+                mask.append(np.pad(np.repeat(v.active[:, None], k, axis=1), ((0, 0), (0, LAYERS - k))))
+                factor.append(v.factor)
+                self._summed[v.spec.name] = slice(n, n + len(v.ops))
+                n += len(v.ops)
+        self._sum_idx = np.concatenate(rows) if rows else np.zeros((0, LAYERS), np.intp)
+        self._sum_mask = np.concatenate(mask) if mask else np.zeros((0, LAYERS), bool)
+        self._sum_factor = np.concatenate(factor) if factor else np.zeros(0)
 
     def boundaries(self) -> list[dict]:
         """The reach inflows that can be set (grid 3), in the order of their values: each one's reach and the WDM
@@ -906,6 +940,10 @@ class HspfBmi(Bmi):
         HIMPGAS.FOR); and for a flux at time 0, before HSPF has computed a step."""
         if self._at_start and var.spec.kind in FLUXES:
             var.value[:] = np.nan
+            return
+        if self._fluxes == "update" and var.spec.name in self._summed:
+            var.value[:] = self._sums[self._summed[var.spec.name]]
+            var.value[~var.active] = np.nan
             return
         words = self._raw[var.idx]
         if var.double:
@@ -968,10 +1006,36 @@ class HspfBmi(Bmi):
         if self._engine.done:
             raise RuntimeError("the run is at its end")
         self._write()
-        self._engine.go()
-        self._stale = True
+        if self._fluxes == "update":
+            self._run_summed(round(self._step / (60 * self._indelt)))
+        else:
+            self._engine.go()
+            self._stale = True
         for name in self._held:  # someone holds a get_value_ptr array: keep it current
             self._value(self._vars[name])
+
+    def _run_summed(self, steps: int) -> None:
+        """fluxes = "update": run up to ``steps`` of HSPF's steps (fewer where the run ends first), pausing at each,
+        and keep each summed flux's mean over them. At each pause the flux words are read (one gather) and turned
+        into SI as get_value turns them (_decode), and added up in float64 in step order, so the mean is the sum of
+        the values a run stepped every HSPF step would read, divided by the number of steps. The last gather is
+        this pause's, which every other variable is read from."""
+        total = np.zeros(len(self._sum_factor))
+        undef = np.zeros(len(self._sum_factor), bool)
+        k = 0
+        while k < steps and not self._engine.done:
+            self._engine.go()
+            k += 1
+            self._raw = self._engine.gather()
+            f = self._raw[self._sum_idx].view("<f4").astype(np.float64)
+            f[~self._sum_mask] = 0.0
+            undef |= (f <= UNDEF).any(axis=1)
+            total += f.sum(axis=1) * self._sum_factor
+        total[undef] = np.nan
+        self._sums, self._sum_steps = total / k, k
+        self._at_start = False
+        self._decoded.clear()
+        self._stale = False
 
     def update_until(self, time: float) -> None:
         self._check_open()
@@ -1034,6 +1098,8 @@ class HspfBmi(Bmi):
             "inflows": _hex(self._vars[BOUNDARY.name].value) if BOUNDARY.name in self._vars else [],
             "demands": _hex(self._vars[DEMAND.name].value) if DEMAND.name in self._vars else [],
             "laterals": _hex(self._vars[LATERAL.name].value) if LATERAL.name in self._vars else [],
+            "fluxes": self._fluxes,
+            "steps": self._sum_steps if self._fluxes == "update" else 0,
         }
         out.mkdir(parents=True)
         written.tofile(out / "written.bin")
@@ -1068,7 +1134,13 @@ class HspfBmi(Bmi):
                 self._stop()
                 raise
         try:
-            engine.replay(written, state["pause"])
+            # fluxes = "update": the last update's means are sums over its steps, so its steps are run again with
+            # each one read, as update() ran them
+            steps = state["steps"] if self._fluxes == "update" else 0
+            engine.replay(written, state["pause"] - steps)
+            self._stale = True
+            if steps:
+                self._run_summed(steps)
             if self.get_current_time() != state["time"] or engine.done != state["done"]:
                 raise HspfError(f"the replayed run paused at {self.get_current_time():g} s, not at the saved "
                                 f"{state['time']:g} s")
@@ -1079,7 +1151,6 @@ class HspfBmi(Bmi):
         for spec, key in ((BOUNDARY, "inflows"), (DEMAND, "demands"), (LATERAL, "laterals")):
             if spec.name in self._vars:
                 self._vars[spec.name].value[:] = [float.fromhex(x) for x in state[key]]
-        self._stale = True
         for name in self._held:  # someone holds a get_value_ptr array: keep it current
             self._value(self._vars[name])
 
@@ -1113,6 +1184,12 @@ class HspfBmi(Bmi):
                              f"{self._step:g} s: HSPF's windows must be the same to repeat its run")
         if datetime.fromisoformat(state["start"]) != self._start:
             raise ValueError(f"{src} starts at {state['start']}, not {self._start.isoformat()}")
+        # hspf-bmi 0.5.0 and before had no fluxes setting: a state they saved is one with fluxes = "step"
+        state.setdefault("fluxes", "step")
+        state.setdefault("steps", 0)
+        if state["fluxes"] != self._fluxes:
+            raise ValueError(f"{src} was saved with fluxes = {state['fluxes']!r}, not {self._fluxes!r}: HSPF's "
+                             "windows must be the same to repeat its run")
         # hspf-bmi 0.3.0 found no demands and saved none: a state it saved holds each as the UCI gives it
         n = {spec.name: len(self._points.get(spec.name, [])) for spec in (BOUNDARY, DEMAND, LATERAL)}
         state.setdefault("demands", _hex(np.full(n[DEMAND.name], np.nan)))

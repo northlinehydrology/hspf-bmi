@@ -96,6 +96,11 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores (all but the canopy), a reach's water
   temperature and land sediment storage can be set; fluxes are outputs, each a mean over HSPF's last time step (a
   reach's outflow rate at the step's end has a name of its own).
+- **Fluxes over the update:** with `fluxes = "update"` in the configuration, each flux is a mean over the whole
+  update, for any time step that is a whole number of HSPF's: HSPF pauses at each of its own steps and the wrapper
+  adds the step's fluxes up, so a model stepped daily gives each day's mean outflow, ET and the rest. HSPF then runs in
+  inspans of one step, as stepped every step, and writes that run's files
+  ([docs/bmi.md](docs/bmi.md#fluxes-over-the-update)).
 - **Reach inflows** the UCI reads from a WDM file (EXT SOURCES into a reach's `INFLOW IVOL`, or `EXTNL IVOL`) can be
   set, so another model can put water into a reach: an entry with a factor of 0 adds nothing as built, and gives the
   inflow set from the next update on ([docs/bmi.md](docs/bmi.md#reach-inflows)).
@@ -114,7 +119,7 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   the HSPF variable it comes from.
 - **Refused:** a UCI with more than one ingroup or with operations outside an INGRP block, a time step that is not a
   whole number of the ingroup's step, windows that end inside a day where a PERLND but the last uses HSPF's IHM ET
-  option (below), two EXT SOURCES entries from one WDM dataset into one reach's inflow, and a build made by an older
+  option (below; with `fluxes = "update"`, any step shorter than a day), two EXT SOURCES entries from one WDM dataset into one reach's inflow, and a build made by an older
   hspf-bmi.
 - **Saving and loading:** `save_state(path)` saves the run at a pause. `load_state(path)` carries on from it in
   another `HspfBmi` (`get_state()` and `set_state(bytes)` do the same as bytes). A warm-up can be run once and each
@@ -192,6 +197,9 @@ Through the BMI (`tests/test_stepping.py`, `tests/test_balance.py`, `tests/test_
   `get_value_ptr` arrays are read-only and current;
 - each instance runs in a copy of its own, a run folder inside the model's folder is never copied into itself, and
   an instance dropped without `finalize` stops its HSPF;
+- with `fluxes = "update"`, each update's mean of every flux is the sum of an hourly run's values over its steps,
+  divided by their number, bit for bit, at updates of 1, 7, 24 and 72 hours, and a daily run writes the hourly run's
+  files byte for byte (`tests/test_update_fluxes.py`);
 - a run saved at a pause, loaded into a new instance and run to the end writes the saved run's files byte for byte
   (WDM and DSS files by series) and reads its values bit for bit: every standard model daily and hourly, saves at
   the run's start and end, values set before the save, and scenarios started from one saved warm-up.
