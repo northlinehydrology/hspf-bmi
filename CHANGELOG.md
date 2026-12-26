@@ -26,6 +26,14 @@ New:
   gets the attributes HSPF gives a dataset it makes (TCODE, TSSTEP, TGROUP years, TSBYR the decade's first year,
   TSFORM, TSTYPE and IDCONS).
 
+Changed:
+
+- HEC-DSS is in the default build. `hspf-bmi build` links RESPEC's HSPDSS library and the HEC-DSS library in its
+  source unless that library doesn't compile or link with the compiler, when it builds with the stubs (HSPNODSS) and
+  says so. `BUILD.txt` records which. On a build without HEC-DSS, a model whose FILES block names a DSS file is
+  refused at initialize. `HSPFBMI_DSS=1` requires HEC-DSS, `HSPFBMI_DSS=0` leaves it out. Results of models without
+  DSS files are unchanged, byte for byte.
+
 ## 0.5.0 (2026-12-25)
 
 New:

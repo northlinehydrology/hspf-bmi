@@ -241,8 +241,11 @@ The build needs bash, curl, tar, Python 3 and gfortran (GCC 13 in CI, 16 on macO
 repository; `hspf-bmi build` writes the same to `HSPFBMI_HOME` or the platform's data folder): `stock/hspf`,
 `step/hspf`, the WDM writer `hspf-bmi-wdm`, HSPF's message file, the OSV map and RESPEC's source with its test
 models. On Windows it runs in an MSYS2
-or Git bash with gfortran on the PATH. HEC-DSS is left out unless `HSPFBMI_DSS=1` is set; then both programs read
-and write DSS files through the HEC-DSS library in RESPEC's source ([docs/hecdss.md](docs/hecdss.md)). On macOS the
+or Git bash with gfortran on the PATH. Both programs read and write HEC-DSS files through the HEC-DSS library in
+RESPEC's source ([docs/hecdss.md](docs/hecdss.md)). If that library doesn't compile or link with your gfortran, the
+build says so and carries on without it, and a model that names a DSS file is refused at initialize;
+`HSPFBMI_DSS=1` makes HEC-DSS required (the build fails instead) and `HSPFBMI_DSS=0` leaves it out. `BUILD.txt`
+records which. On macOS the
 build fails if the linker leaves any of HSPF's COMMON blocks short (`tools/check_commons.py`, docs/real-models.md).
 
 ## Tests
