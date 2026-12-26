@@ -10,6 +10,15 @@ New:
   `time_step` that is a whole number of HSPF's. HSPF pauses at each of its steps, so it runs in the inspans of a run
   stepped every step. A reach's step-end outflow rate, temperatures and concentrations stay the values at the pause.
   The default, `fluxes = "step"`, is unchanged.
+- The meteorological inputs each operation read over HSPF's last step are outputs (22, in SI): PERLND and IMPLND
+  precipitation, input potential ET (`PETINP`), gage and corrected air temperature (`GATMP`, `AIRTMP`), dewpoint
+  (`DTMPG`), wind (`WINMOV`) and solar radiation (`SOLRAD`); RCHRES precipitation, potential evaporation (`POTEV`),
+  gage and corrected air temperature, dewpoint, wind, solar radiation and cloud cover. Each is the word the section
+  that reads it keeps it in, after the UCI's factor and HSPF's own unit conversion (PERLND and IMPLND: inches, deg F,
+  miles and langleys per interval in both unit systems; RCHRES: ft or m, deg C, m and langleys per interval, cloud
+  cover in tenths); a langley is HSPF's 10 kcal/m2. With `fluxes = "update"` each is a mean over the update. NaN
+  where the operation doesn't read the input. A build made by an earlier hspf-bmi (format 4) is refused: run
+  `hspf-bmi build` again (its OSV map now holds ATEMP's and SNOW's words).
 
 ## 0.5.0 (2026-12-25)
 
