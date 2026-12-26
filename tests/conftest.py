@@ -4,7 +4,7 @@ Tests that run HSPF need the build ($HSPFBMI_BUILD, default build/ in this check
 same layout to its own folder): build/stock/hspf, the stepping build build/step/hspf, build/hspfmsg.wdm,
 build/osvmap.json and the source with its tests in build/src. Without it they are skipped, or fail with
 HSPFBMI_REQUIRE=1. None of it is in this repository. TEST12 and TEST14, which write HEC-DSS files, run only with a
-build made with HSPFBMI_DSS=1 (build/dssdump marks it).
+build with HEC-DSS (the default; build/dssdump marks it).
 
 RESPEC's standard tests share one WDM file and each reads what earlier ones wrote, so each test starts from the
 files the tests before it leave, run with stock HSPF: TEST10, the model most tests use, from TEST01-03's.
@@ -25,7 +25,7 @@ BUILD = Path(os.environ.get("HSPFBMI_BUILD", ROOT / "build"))
 EXE = ".exe" if os.name == "nt" else ""
 STOCK, STEP = BUILD / "stock" / f"hspf{EXE}", BUILD / "step" / f"hspf{EXE}"
 REQUIRE = os.environ.get("HSPFBMI_REQUIRE") == "1"  # CI: fail, not skip, without the build
-DSSDUMP = BUILD / f"dssdump{EXE}"  # only in a build with HEC-DSS (HSPFBMI_DSS=1)
+DSSDUMP = BUILD / f"dssdump{EXE}"  # only in a build with HEC-DSS
 DSS = DSSDUMP.is_file()
 # RESPEC's standard tests in the order they run: each reads what the ones before it wrote to the shared WDM file.
 # TEST12 and TEST14 write HEC-DSS files, so they run only in a build with HEC-DSS.

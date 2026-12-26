@@ -38,7 +38,7 @@ so the test fails on any change, better or worse. The differences listed come fr
 
 LATE<nn> is TEST<nn> with START moved to 1976/01/02. WOUT10 is TEST10 writing four of its series to the WDM file
 (tools/check_stepping.py), which no standard test with one ingroup does. TEST12 and TEST14 write HEC-DSS files and
-run only in a build with HEC-DSS (HSPFBMI_DSS=1). A DSS file is compared by its series (conftest.dss_series), since
+run only in a build with HEC-DSS (the default). A DSS file is compared by its series (conftest.dss_series), since
 heclib stamps every write with the time. TEST14 has no ingroup (its MUTSIN is outside INGRP), so HspfBmi refuses it.
 """
 
@@ -73,7 +73,7 @@ END EXT TARGETS
 MODELS = [f"{kind}{t}" for t in ("04", "05", "06", "07", "08", "09", "10", "11", "13", "15", "16")
           for kind in ("TEST", "LATE")]
 MODELS.insert(MODELS.index("LATE10") + 1, "WOUT10")
-NO_DSS = pytest.mark.skipif(not DSS, reason="TEST12 and TEST14 write HEC-DSS files: build with HSPFBMI_DSS=1")
+NO_DSS = pytest.mark.skipif(not DSS, reason="TEST12 and TEST14 write HEC-DSS files: this build has no HEC-DSS")
 MODELS[MODELS.index("TEST13"):MODELS.index("TEST13")] = [pytest.param(m, marks=NO_DSS)
                                                           for m in ("TEST12", "LATE12", "TEST14")]
 RUNS = ["step0", "daily", "hourly"]

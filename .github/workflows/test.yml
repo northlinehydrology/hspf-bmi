@@ -3,8 +3,9 @@
 # The tests (tests/) run RESPEC's standard test models from the downloaded source: each model stock and through
 # HspfBmi at daily and hourly steps, every output file compared with stock HSPF's (tests/test_standard_models.py);
 # TEST10's values through the BMI against HSPF's own printout, a value set reaching HSPF, and CSDMS's bmi-tester.
-# Each OS runs twice: the default build, and the build with HEC-DSS (HSPFBMI_DSS=1), which adds TEST12 and TEST14.
-# Then `hspf-bmi build` from the package's own copy of the build files.
+# Each OS runs twice: the build without HEC-DSS (HSPFBMI_DSS=0), and with it (HSPFBMI_DSS=1), which adds TEST12 and
+# TEST14. Then `hspf-bmi build` from the package's own copy of the build files, with the default (HEC-DSS if it
+# builds), checked to have HEC-DSS on the runner's gfortran.
 
 name: test
 
@@ -64,3 +65,4 @@ jobs:
         run: |
           uv run --no-sync hspf-bmi build
           uv run --no-sync hspf-bmi where
+          grep -qx "hec-dss: yes (HSPDSS and lib3.0/SRC/hec)" "$HSPFBMI_HOME/BUILD.txt"

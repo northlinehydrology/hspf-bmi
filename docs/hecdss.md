@@ -1,8 +1,11 @@
 # HEC-DSS
 
-Short answer: HEC-DSS builds from RESPEC's own source with gfortran alone. `HSPFBMI_DSS=1 tools/build_hspf.sh`
-links HSPF with RESPEC's DSS layer and the HEC-DSS library RESPEC ships, and RESPEC's DSS tests (TEST12, TEST14)
-then run and match RESPEC's outputs. It is optional for now; the default build still leaves DSS out.
+Short answer: HEC-DSS builds from RESPEC's own source with gfortran alone. The build links HSPF with RESPEC's DSS
+layer and the HEC-DSS library RESPEC ships, and RESPEC's DSS tests (TEST12, TEST14) then run and match RESPEC's
+outputs. Since 0.6.0 it is the default: the build tries it and, if the library doesn't compile or link with the
+compiler at hand, builds without it and says so, and `BUILD.txt` records `hec-dss: no` with the reason. A model whose
+FILES block names a DSS file is then refused at initialize, with the fix. `HSPFBMI_DSS=1` requires HEC-DSS (the build
+fails without it) and `HSPFBMI_DSS=0` leaves it out.
 
 Checked Dec 24, 2026, on HSPF 12.5 (RESPEC tag 12.5.3.0) built with gfortran 16.1 on macOS 14 (Apple silicon). CI
 builds and tests it on Linux, macOS and Windows with gfortran 13.
@@ -11,7 +14,7 @@ builds and tests it on Linux, macOS and Windows with gfortran 13.
 
 HSPF reaches DSS through one of two libraries in `lib3.0/SRC`:
 
-- `HSPNODSS` (`HDSSX.FOR`), the default build's: stubs. `ZOPEN` returns status -999, so HSPF stops before running
+- `HSPNODSS` (`HDSSX.FOR`), a build without HEC-DSS: stubs. `ZOPEN` returns status -999, so HSPF stops before running
   any UCI whose FILES block names a DSS file. TEST12 and TEST14 write empty echo files and nothing else.
 - `HSPDSS`, RESPEC's DSS layer: `DSSDS` (`HRINDSS.FOR`) checks each DSS dataset at input time, `GETDSS` and `DSSGET`
   (`HRUNTSGD.FOR`) read a time series into the INPAD, `PUTDSS` and `DSSPUT` (`HRUNTSPD.FOR`) write one from it, and
@@ -86,7 +89,7 @@ keeps. HEC's own Fortran tests declare `integer(8) ifltab(600)` (4800 bytes) and
 
 ## What linking takes
 
-With `HSPFBMI_DSS=1` both programs link `HSPF125 HSPDSS WDM ADWDM UTIL AIDE hec` (in place of `HSPNODSS`) and the
+With HEC-DSS both programs link `HSPF125 HSPDSS WDM ADWDM UTIL AIDE hec` (in place of `HSPNODSS`) and the
 two Lahey routines. The build also writes `<build>/dssdump`, which prints a DSS file's time series through the same
 library (`fortran/dssdump.f90`); the tests compare DSS files with it, because the library stamps every write with
 the time. One routine name is in both HSPF's libraries and the DSS library: `ZDELET`, AIDE's file delete and HEC's
@@ -95,8 +98,8 @@ record delete. Only HEC's `ZRENAM` calls it, and HSPF never calls `ZRENAM`, so n
 ## Results
 
 The DSS build runs all sixteen of RESPEC's standard tests in sequence. Every output of the other fourteen is
-byte-identical to the default build's, and WDM files hold the same series, apart from the nine TEST12 adds to
-`test2.wdm`.
+byte-identical to those of the build without HEC-DSS, and WDM files hold the same series, apart from the nine TEST12
+adds to `test2.wdm`.
 
 - **TEST14** (MUTSIN copying sequential data into two DSS files): the echo file is identical to RESPEC's, and the
   ten series it writes are identical, value for value, to those in RESPEC's DSS files, also when it writes into
@@ -116,9 +119,10 @@ MUTSIN is outside an INGRP block.
 
 ## Recommendation
 
-Build DSS from RESPEC's copy of the library, as `HSPFBMI_DSS=1` does now. It needs nothing beyond gfortran and
-RESPEC's checked source, changes no RESPEC file, and gives RESPEC's own DSS results. Keep it optional until CI has
-passed it on Linux and Windows a few times, then consider making it the default: models that read DSS would then
-run, and the default build would differ from RESPEC's Windows build in one less way. HEC's current library is the
+Build DSS from RESPEC's copy of the library. It needs nothing beyond gfortran and RESPEC's checked source, changes
+no RESPEC file, and gives RESPEC's own DSS results. Done: optional from Dec 24, 2026 and, after CI passed it on all
+three operating systems, the default in 0.6.0, so models that read DSS run and the build differs from RESPEC's
+Windows build in one less way. A compiler the old library won't build with falls back to the stubs, so a model
+without DSS never waits on it. HEC's current library is the
 better long-term DSS code (maintained, MIT, DSS 7). HSPF 12.5 can't use it without a change to RESPEC's file table,
 so that is a question for RESPEC.
