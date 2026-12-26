@@ -545,3 +545,108 @@ def test_a_nutrient_whose_flag_is_off_is_nan(prepared, tmp_path):
         assert (np.isnan(value["nitrite-as-nitrogen"]) == (empty | [False, False, False, True, True])).all()
     finally:
         m.finalize()
+
+
+# ---- meteorological inputs
+
+def test_meteorological_inputs_are_hspfs_own(test10, test07):
+    """Each reach's potential evaporation, summed over each month and the year, is the POTEV HSPF printed in HYDR's
+    report, in inches; each reach's air temperature and dewpoint at each month's end are HTRCH's AIRTMP and DEWTMP,
+    and each TEST07 segment's gage and corrected air temperatures ATEMP's GAGE and SEGMENT, in deg F. (SNOW's
+    printed PRECIP counts only intervals with a pack or snowfall, so the precipitation each segment read is checked
+    against the reaches reading the same dataset, below.)"""
+    checked = 0
+    run, out = test07
+    for n in (1, 2, 3):
+        for period, page in pages(out, "PERVIOUS LAND SEGMENT", n).items():
+            gage, segment = NUM.findall(section(page, "ATEMP").split("SEGMENT", 1)[1])[:2]
+            assert matches(degf(run.at_end("land~pervious_surface_air~gage__temperature", period, n)), gage)
+            assert matches(degf(run.at_end("land~pervious_surface_air__temperature", period, n)), segment)
+            checked += 1
+    run, out = test10
+    for reach in range(1, 6):
+        for period, page in pages(out, "REACH/MIXED-RESERVOIR", reach).items():
+            got = printed(section(page, "HYDR"), ["POTEV"])
+            total = run.total("channel_water_surface_water__potential_evaporation_volume_flux", period, reach) / IN
+            assert matches(total, got["POTEV"], TOTAL), (reach, period)
+            got = printed(section(page, "HTRCH"), ["AIRTMP", "DEWTMP", "TW"])
+            for word, name in (("AIRTMP", "channel_water_surface_air__temperature"),
+                               ("DEWTMP", "channel_water_surface_air_water~vapor__dew_point_temperature")):
+                assert matches(degf(run.at_end(name, period, reach)), got[word]), (reach, period, word)
+            checked += 1
+    assert checked == 3 * 13 + 13 + 4
+
+
+def test_inputs_from_one_dataset_agree(test10):
+    """TEST10's PERLND 1 and reaches 1 to 3 read the same datasets for precipitation (39), potential evaporation
+    (41, times 0.7), wind (42), solar radiation (46), dewpoint (126) and air temperature (123, PERLND's AIRTMP and the
+    reaches' GATMP); IMPLND 1 reads 41, 42 and 46 too. HSPF converts each to each operation's internal units by its
+    own tables, so the SI values agree at every step of the year to within those tables' rounding: 0.0833 ft per
+    inch (4e-4), 1609 m per mile (2e-4) and 0.555 deg C per deg F (1e-3 of the difference from 32 F)."""
+    run, _ = test10
+    land, imp = "land~pervious_surface", "land~impervious_surface"
+    # ATEMP is off in TEST10's segments, so they read no gage temperature
+    assert np.isnan(run.of(f"{land}_air~gage__temperature", 1)).all()
+    pairs = [
+        (f"{land}_water__precipitation_leq-volume_flux", "channel_water_surface_water__precipitation_leq-volume_flux",
+         4.1e-4, 0.0),
+        ("land~pervious_water__unadjusted_potential_evapotranspiration_volume_flux",
+         "channel_water_surface_water__potential_evaporation_volume_flux", 4.1e-4, 0.0),
+        (f"{land}_wind__speed", "channel_water_surface_wind__speed", 2.2e-4, 0.0),
+        (f"{land}_radiation~incoming~shortwave__energy_flux",
+         "channel_water_surface_radiation~incoming~shortwave__energy_flux", 1e-12, 0.0),
+        (f"{land}_air_water~vapor__dew_point_temperature",
+         "channel_water_surface_air_water~vapor__dew_point_temperature", 0.0, 1.1e-3),
+        (f"{land}_air__temperature", "channel_water_surface_air~gage__temperature", 0.0, 1.1e-3),
+    ]
+    for a, b, rel, per_degree in pairs:
+        x = run.of(a, 1)
+        assert np.isfinite(x).all() and (x != 0).sum() > 100, a
+        for reach in (1, 2, 3):
+            y = run.of(b, reach)
+            # a temperature differs by HSPF's 0.555 against 1/1.8, times its distance from 0 deg C
+            assert (np.abs(x - y) <= (rel + per_degree) * np.abs(x) + 1e-2 * per_degree + 1e-15).all(), (a, reach)
+    for a, b in (("land~pervious_water__unadjusted_potential_evapotranspiration_volume_flux",
+                  f"{imp}_water__unadjusted_potential_evapotranspiration_volume_flux"),
+                 (f"{land}_wind__speed", f"{imp}_wind__speed"),
+                 (f"{land}_radiation~incoming~shortwave__energy_flux",
+                  f"{imp}_radiation~incoming~shortwave__energy_flux")):
+        assert np.array_equal(run.of(a, 1), run.of(b, 1)), a
+
+
+def test_reach_solar_radiation_is_what_htrch_absorbs(test10):
+    """HTRCH absorbs 0.97 CFSAEX of the solar radiation it reads (HRCHHTR.FOR: QSOLAR= 0.97*CFSAEX*SOLRAD*10.0,
+    kcal/m2 from langleys); TEST10's reaches have CFSAEX 0.95 and no shading. So at every step at which HTRCH
+    exchanges heat with the air (it skips a reach too shallow, leaving its components 0), the absorbed radiation is
+    that share of the reach's solar radiation."""
+    run, _ = test10
+    for reach in range(1, 6):
+        solrad = run.of("channel_water_surface_radiation~incoming~shortwave__energy_flux", reach)
+        qsolar = run.of("channel_water_surface_radiation~incoming~shortwave__absorbed_energy_flux", reach)
+        on = qsolar != 0
+        assert on.sum() > 300 and (solrad >= 0).all()
+        assert qsolar[on] == pytest.approx(0.97 * 0.95 * solrad[on], rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore::hspf_bmi.bmi.HspfWarning")  # TEST05's and TEST11's first WDM read
+def test_meteorological_inputs_are_the_same_in_both_unit_systems(standard_states, tmp_path):
+    """TEST11 is TEST05 with its PERLNDs in metric units (GEN-INFO), reading the same English datasets. HSPF keeps
+    PERLND's inputs in inches, deg F, miles and langleys in both systems, so every input is the same in both runs,
+    day by day for the year, bit for bit."""
+    got = {}
+    for t in ("05", "11"):
+        shutil.copytree(standard_states[t], tmp_path / t)
+        m = HspfBmi()
+        m.initialize(str(configure(tmp_path / t, f"TEST{t}.UCI", tmp_path / f"run{t}", 86400)))
+        try:
+            names = [n for n in m.get_output_var_names() if m._vars[n].spec.pick and m.get_var_grid(n) == 0]
+            rows = []
+            while m.get_current_time() < m.get_end_time():
+                m.update()
+                rows.append(np.concatenate([m.get_value(n, np.empty(3)) for n in names]))
+            got[t] = (names, np.array(rows))
+        finally:
+            m.finalize()
+    assert got["05"][0] == got["11"][0] and len(got["05"][0]) == 7
+    assert np.isfinite(got["05"][1]).sum() > 1000
+    assert np.array_equal(got["05"][1], got["11"][1], equal_nan=True)

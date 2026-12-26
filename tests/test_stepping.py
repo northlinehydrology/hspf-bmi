@@ -220,14 +220,15 @@ def test_every_value_is_its_osv_words(config):
     def from_words(m, var, i, at_start):
         if not var.active[i] or (at_start and var.spec.kind in FLUXES):
             return np.nan
-        info = m._osv[var.spec.optype][var.spec.word]
+        # a meteorological input's word is the one its operation reads it into
+        info = m._osv[var.spec.optype][var.words[i] if var.spec.pick else var.spec.word]
         w, op = _word(var.spec, info), var.ops[i]
         if info["type"] == "DOUBLE PRECISION":
             x = np.array([m._engine.get_word(*op.address(w + k)) for k in range(2)], "<u4").view("<f8")
         else:
             x = np.array([m._engine.get_word(*op.address(w + k)) for k in range(var.spec.layers)], "<u4")
             x = x.view("<f4").astype(np.float64)
-        return np.nan if (x <= UNDEF).any() else float(x.sum()) * var.factor[i]
+        return np.nan if (x <= UNDEF).any() else float(x.sum()) * var.factor[i] + var.offset
 
     m = HspfBmi()
     m.initialize(str(config(time_step=3600)))
@@ -330,5 +331,5 @@ def test_a_build_from_an_older_hspf_bmi_is_refused(config, tmp_path):
     (old / "osvmap.json").write_text(json.dumps(osv))
     shutil.copy2(BUILD / "hspfmsg.wdm", old / "hspfmsg.wdm")
     m = HspfBmi()
-    with pytest.raises(HspfError, match=r"older hspf-bmi \(format 1, not 4\): run `hspf-bmi build` again"):
+    with pytest.raises(HspfError, match=r"older hspf-bmi \(format 1, not 5\): run `hspf-bmi build` again"):
         m.initialize(str(config(hspf=(old / "step" / "hspf").as_posix())))

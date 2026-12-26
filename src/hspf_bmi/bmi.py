@@ -7,8 +7,9 @@ inspans) and lets HSPF go on. Nothing in HSPF is changed and nothing is restarte
 HSPF's unbroken results (docs/feasibility.md says where HSPF's own output depends on its inspan layout).
 
 The wrapper exposes the model as built. Its variables are the PERLND, IMPLND and RCHRES water states and fluxes the
-UCI's operations already compute, the reach inflows the UCI already reads from a WDM file, and the reach outflow
-demands it already gives; it adds no operations, connections or time series, and changes no tables.
+UCI's operations already compute and the meteorological inputs they read, the reach inflows the UCI already reads
+from a WDM file, and the reach outflow demands it already gives; it adds no operations, connections or time series,
+and changes no tables.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import zlib
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 from bmipy import Bmi
@@ -45,6 +47,8 @@ FT = 0.3048
 CFS = FT**3  # m3 per ft3
 TON_AC = 907.18474 / 4046.8564224  # kg m-2 per short ton per acre
 KCAL = 4186.8  # J per kcal (International Table calorie, which HSPF's BTU print factors match)
+MILE = 1609.344  # m
+LANGLEY = 10.0 * KCAL  # J m-2: HSPF's own 10 kcal/m2 per langley (HRCHHTR.FOR, QSOLAR); by definition 41840 J m-2
 RHO_C = 1000.0 * KCAL  # J per degC per m3 of water: HSPF's 1000 kcal per degC m3 (HRCHHTR.FOR, HTPRT)
 UNDEF = -1.0e30  # HSPF's undefined value (an outflow temperature or concentration with no outflow)
 F4_MAX = float(np.finfo(np.float32).max)  # the largest REAL HSPF can hold
@@ -67,6 +71,10 @@ class Spec:
     section: str = ""  # the HSPF section the word belongs to (FLAGS); blank is the operation type's water section
     index: int = 0  # the element of an array word, from 0 (RCHRES SSED: sand 0, silt 1, clay 2, total 3)
     option: str = ""  # a flag within the section that must also be on (NUTRX's TAMFG, NO2FG and PO4FG)
+    # for a meteorological input: which word holds it in an operation, from the operation's flags and pointers (a
+    # function of get(name) -> that word's integer), or None where the operation doesn't read it. It replaces
+    # section and option
+    pick: Callable[[Callable[[str], int]], str | None] | None = None
 
     @property
     def flag_section(self) -> str:
@@ -79,6 +87,72 @@ WATER = {"PERLND": "PWATER", "IMPLND": "IWATER", "RCHRES": "HYDR"}
 FLAGS = {"PWATER": "PWATFG", "PSTEMP": "PSTFG", "PWTGAS": "PWGFG", "SEDMNT": "SEDFG",
          "IWATER": "IWATFG", "IWTGAS": "IWGFG", "SOLIDS": "SLDFG",
          "HYDR": "HYDRFG", "HTRCH": "HTFG", "SEDTRN": "SEDFG", "OXRX": "OXFG", "NUTRX": "NUTFG"}
+
+# The meteorological inputs each operation read over HSPF's last step, from the word HSPF keeps each in: the value
+# it took from its time series that step, after the UCI's factor and HSPF's unit conversion. Each pick gives the word
+# where the operation reads the input, from its flags and pointers, and None where it doesn't (NaN):
+# - PERLND and IMPLND precipitation: SNOW reads PREC every interval; with SNOW off, PWATER or IWATER reads it where
+#   snow is not considered (CSNOFG 0) and takes it as its moisture supply (HPERWAT.FOR: SUPY= PREC; IMPLND keeps
+#   PREC itself, the word SNOW's is)
+# - PETINP: read by PWATER and IWATER every interval
+# - GATMP: read by ATEMP, which updates it once an hour (HRFG); AIRTMP: ATEMP's air temperature corrected for
+#   elevation, or the input where ATEMP is off and a section reads one (AIRTFP > 0)
+# - SNOW's dewpoint (DTMPG) where the energy balance reads it (SNOPFG 0) or the degree-day method is given one
+#   (DTGFP > 0; else SNOW uses -999), and wind (WINMOV) and solar radiation (SOLRAD) where the energy balance runs
+# - RCHRES precipitation, read by HYDR where it has a surface (AUX1FG) and by HTRCH, where the UCI gives a time
+#   series (PRECFP > 0); potential evaporation, read by HYDR (POTEV(1)) where it has a surface; HTRCH's gage air
+#   temperature, dewpoint, wind, solar radiation and cloud cover, read every interval, and its air temperature
+#   corrected for elevation (AIRTMP)
+# SNOW reads cloud cover only in its own routine, METEOR, and keeps none of it in the OSV: PERLND's and IMPLND's
+# cloud cover is not exposed.
+
+
+def _land_prec(water: str, without_snow: str) -> Callable:
+    return lambda g: "PREC" if g("SNOWFG") > 0 else (without_snow if g(water) > 0 and g("CSNOFG") == 0 else None)
+
+
+def _if(test: Callable, word: str) -> Callable:
+    return lambda g: word if test(g) else None
+
+
+def _land_mets(optype: str, obj: str, water: str, et_obj: str, without_snow: str) -> list[Spec]:
+    snow_eb = lambda g: g("SNOWFG") > 0 and g("SNOPFG") == 0  # noqa: E731
+    return [
+        Spec(f"{obj}_water__precipitation_leq-volume_flux", optype, "PREC", "depth_rate",
+             pick=_land_prec(water, without_snow)),
+        Spec(f"{et_obj}__unadjusted_potential_evapotranspiration_volume_flux", optype, "PETINP", "depth_rate",
+             pick=_if(lambda g: g(water) > 0, "PETINP")),
+        Spec(f"{obj}_air~gage__temperature", optype, "GATMP", "air_temperature_f",
+             pick=_if(lambda g: g("AIRTFG") > 0, "GATMP")),
+        Spec(f"{obj}_air__temperature", optype, "AIRTMP", "air_temperature_f",
+             pick=_if(lambda g: g("AIRTFG") > 0 or g("AIRTFP") > 0, "AIRTMP")),
+        Spec(f"{obj}_air_water~vapor__dew_point_temperature", optype, "DTMPG", "air_temperature_f",
+             pick=_if(lambda g: g("SNOWFG") > 0 and (g("SNOPFG") == 0 or g("DTGFP") > 0), "DTMPG")),
+        Spec(f"{obj}_wind__speed", optype, "WINMOV", "mile_rate", pick=_if(snow_eb, "WINMOV")),
+        Spec(f"{obj}_radiation~incoming~shortwave__energy_flux", optype, "SOLRAD", "radiation",
+             pick=_if(snow_eb, "SOLRAD")),
+    ]
+
+
+_HTRCH = lambda g: g("HTFG") > 0  # noqa: E731
+METS = [
+    *_land_mets("PERLND", "land~pervious_surface", "PWATFG", "land~pervious_water", "SUPY"),
+    *_land_mets("IMPLND", "land~impervious_surface", "IWATFG", "land~impervious_surface_water", "PREC"),
+    Spec("channel_water_surface_water__precipitation_leq-volume_flux", "RCHRES", "PREC", "length_rate",
+         pick=_if(lambda g: g("PRECFP") > 0 and ((g("HYDRFG") > 0 and g("AUX1FG") != 0) or g("HTFG") > 0), "PREC")),
+    Spec("channel_water_surface_water__potential_evaporation_volume_flux", "RCHRES", "POTEV", "length_rate",
+         pick=_if(lambda g: g("HYDRFG") > 0 and g("AUX1FG") != 0 and g("PEVFP") > 0, "POTEV")),
+    Spec("channel_water_surface_air~gage__temperature", "RCHRES", "GATMP", "air_temperature",
+         pick=_if(_HTRCH, "GATMP")),
+    Spec("channel_water_surface_air__temperature", "RCHRES", "AIRTMP", "air_temperature", pick=_if(_HTRCH, "AIRTMP")),
+    Spec("channel_water_surface_air_water~vapor__dew_point_temperature", "RCHRES", "DEWTMP", "air_temperature",
+         pick=_if(_HTRCH, "DEWTMP")),
+    Spec("channel_water_surface_wind__speed", "RCHRES", "WIND", "metre_rate", pick=_if(_HTRCH, "WIND")),
+    Spec("channel_water_surface_radiation~incoming~shortwave__energy_flux", "RCHRES", "SOLRAD", "radiation",
+         pick=_if(_HTRCH, "SOLRAD")),
+    Spec("channel_water_surface_sky~cloud-covered__area_fraction", "RCHRES", "CLOUD", "tenths",
+         pick=_if(_HTRCH, "CLOUD")),
+]
 
 SPECS = [
     # PERLND, section PWATER
@@ -209,6 +283,7 @@ SPECS = [
       for end, io in (("entrance", "I"), ("exit", "RO"))
       for c, w, o in (("nitrate-as-nitrogen", "NO3", ""), ("ammonia-as-nitrogen~total", "TAM", "TAMFG"),
                       ("nitrite-as-nitrogen", "NO2", "NO2FG"), ("orthophosphate-as-phosphorus", "PO4", "PO4FG"))],
+    *METS,
 ]
 # A reach inflow the UCI reads from a WDM file (EXT SOURCES ... RCHRES n INFLOW IVOL, or EXTNL IVOL) can be set: HSPF
 # builds one time series instruction for each such entry and applies its linear transform A*x + B to every value it
@@ -231,14 +306,18 @@ TS_SVOL, TS_SNUM, TS_SMEMN, TS_TVOL, TS_TNUM, TS_TGRPN, TS_TMEMN, TS_TMEMSB = 20
 UNITS = {"depth": "m", "depth_rate": "m s-1", "volume": "m3", "volume_rate": "m3 s-1", "length": "m",
          "flow": "m3 s-1", "temperature": "degC", "heat": "J", "heat_rate": "W", "energy_flux": "W m-2",
          "areal_mass": "kg m-2", "areal_mass_rate": "kg m-2 s-1", "concentration": "kg m-3", "mass": "kg",
-         "mass_rate": "kg s-1"}
+         "mass_rate": "kg s-1", "length_rate": "m s-1", "air_temperature": "degC", "air_temperature_f": "degC",
+         "mile_rate": "m s-1", "metre_rate": "m s-1", "radiation": "W m-2", "tenths": "1"}
 # and then, where the UCI has any, a grid of the reach inflows that can be set and one of the outflow demands
 GRIDS = ["PERLND", "IMPLND", "RCHRES"]
 # NaN at time 0, before HSPF has computed a step
-FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
+# meteorological inputs: values HSPF read over its last step
+INPUTS = {"length_rate", "air_temperature", "air_temperature_f", "mile_rate", "metre_rate", "radiation", "tenths"}
+FLUXES = {"depth_rate", "volume_rate", "flow", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate", *INPUTS}
 # Fluxes HSPF keeps as a total over its interval, which with fluxes = "update" are summed over the update's steps. A
-# reach's step-end outflow rate (RO, "flow") is not a total, and the demands are values set
-SUMMED = {"depth_rate", "volume_rate", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate"}
+# reach's step-end outflow rate (RO, "flow") is not a total, and the demands are values set. The meteorological
+# inputs are summed too, so they are means over the update's steps
+SUMMED = {"depth_rate", "volume_rate", "heat_rate", "energy_flux", "areal_mass_rate", "mass_rate", *INPUTS}
 # what a flux is a mean over: HSPF's last step, or the whole update (configuration key fluxes)
 FLUX_MODES = ("step", "update")
 LAYERS = 5  # the most words a variable sums (PERLND's canopy layers)
@@ -268,7 +347,17 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
     tonnes per unit), and its bed depth BEDDEP in ft or m. OXRX's dissolved oxygen and BOD are the same: mg/l, and
     inflow and outflow in mg/l times volume (HRCHOXR.FOR; printed at 6.2428E-05 lb or 1.0E-03 kg per unit, HRCH.FOR).
     Dissolved oxygen and carbon dioxide in land outflows are mg/l in both systems (HPERGAS.FOR, HIMPGAS.FOR).
-    NUTRX's dissolved nutrients are as OXRX's (HRCHNUT.FOR, printed by the same factors)."""
+    NUTRX's dissolved nutrients are as OXRX's (HRCHNUT.FOR, printed by the same factors).
+
+    Meteorological inputs are in the internal units HSPF's time series tables give each member (PERLNDTS.SEQ,
+    IMPLNDTS.SEQ, RCHRESTS.SEQ: for each internal unit system, the factor from English and from metric input).
+    PERLND and IMPLND take precipitation and potential ET in inches per interval, air temperature and dewpoint in
+    deg F, wind in miles per interval and solar radiation in langleys per interval, in both unit systems (a metric
+    input converted at 0.0394 in per mm, 1.8 deg F per deg C plus 17.8 times 1.8, and 0.621 mi per km). RCHRES takes
+    precipitation and potential evaporation in ft per interval (English) or m (metric), air temperature and
+    dewpoint in deg C, wind in m per interval and solar radiation in langleys per interval in both, and cloud cover
+    in tenths. A langley is turned into J m-2 at HSPF's own 10 kcal/m2 (HRCHHTR.FOR, QSOLAR), so that the reach's
+    absorbed solar radiation stays 0.97 CFSAEX times its solar radiation."""
     english = uunits == 1
     per_s = 1.0 / (delt_minutes * 60.0)
     vol = CFS if english else 1.0
@@ -288,7 +377,19 @@ def _factor(kind: str, uunits: int, delt_minutes: int) -> float:
         "concentration": 1.0e-3,
         "mass": 1.0e-3 * vol,
         "mass_rate": 1.0e-3 * vol * per_s,
+        "length_rate": (FT if english else 1.0) * per_s,
+        "air_temperature": 1.0,
+        "air_temperature_f": 1.0 / 1.8,
+        "mile_rate": MILE * per_s,
+        "metre_rate": per_s,
+        "radiation": LANGLEY * per_s,
+        "tenths": 0.1,
     }[kind]
+
+
+def _offset(kind: str) -> float:
+    """What _factor's product is shifted by: deg F to deg C."""
+    return -32.0 / 1.8 if kind == "air_temperature_f" else 0.0
 
 
 def _word(spec: Spec, info: dict) -> int:
@@ -300,8 +401,9 @@ def _word(spec: Spec, info: dict) -> int:
 
 # The format tools/osvmap.py writes into a build's osvmap.json (its FORMAT, the same number). Builds made by hspf-bmi
 # 0.1.x carry none: their map lacks the water quality words and their hooks the inflows' instruction keys. Format 2
-# (0.2.0) lacks the hooks' want and gather commands, and format 3 their replay command.
-BUILD_FORMAT = 4
+# (0.2.0) lacks the hooks' want and gather commands, format 3 their replay command, and format 4 the map's ATEMP
+# and SNOW words (the meteorological inputs those sections keep).
+BUILD_FORMAT = 5
 
 
 def _osvmap(hspf: Path) -> dict:
@@ -654,6 +756,8 @@ class _Var:
     active: np.ndarray | None = None
     idx: np.ndarray | None = None  # each operation's words in what Engine.gather gives, one row per operation
     double: bool = False  # the words are a DOUBLE PRECISION value, low word first
+    offset: float = 0.0  # added after the factor (_offset)
+    words: list[str | None] = field(default_factory=list)  # a meteorological input's word in each operation (pick)
 
 
 class HspfBmi(Bmi):
@@ -673,7 +777,9 @@ class HspfBmi(Bmi):
     States are values at the pause; fluxes are means over HSPF's last time step before it (a reach's outflow rate at
     that step's end, HSPF's RO, has a name of its own), or with ``fluxes = "update"`` in the configuration, means
     over the whole update: HSPF then pauses at each of its own steps and the wrapper sums each flux over the update's
-    steps. Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its UUNITS).
+    steps. Fluxes are NaN at time 0. HSPF's internal units become SI (RCHRES by its UUNITS). The meteorological inputs
+    each operation read over the step (precipitation, potential ET, air temperature, dewpoint, wind, solar radiation,
+    a reach's cloud cover) are outputs, averaged as fluxes are and NaN where the operation doesn't read them.
     """
 
     def __init__(self):
@@ -831,8 +937,11 @@ class HspfBmi(Bmi):
                 continue
             words = self._osv[spec.optype]
             uu = words["UUNITS"]["word"]
-            flags = [words[FLAGS[spec.flag_section]]["word"]] + ([words[spec.option]["word"]] if spec.option else [])
             factor = np.array([_factor(spec.kind, int(state[op][uu - 1]), self._engine.delt) for op in members])
+            if spec.pick is not None:
+                self._vars[spec.name] = self._input_var(spec, g, members, factor, state)
+                continue
+            flags = [words[FLAGS[spec.flag_section]]["word"]] + ([words[spec.option]["word"]] if spec.option else [])
             # a section is on when its flag is above 0, as HSPF tests OXFG and NUTFG, which are 2 for their low-water
             # option (HRCH.FOR, HRCHOXR.FOR); an option flag sits inside its section's part of the OSV, so it is read
             # only if the section is on
@@ -881,18 +990,38 @@ class HspfBmi(Bmi):
         # fluxes = "update": every summed flux's words in one array, a row per operation padded to LAYERS words, so
         # one step's values come from one gather in a few array operations; each variable is a slice of the rows
         self._summed: dict[str, slice] = {}
-        rows, mask, factor, n = [], [], [], 0
+        rows, mask, factor, offset, n = [], [], [], [], 0
         for v in read:
             if v.spec.kind in SUMMED:
                 k = v.idx.shape[1]
                 rows.append(np.pad(v.idx, ((0, 0), (0, LAYERS - k))))
                 mask.append(np.pad(np.repeat(v.active[:, None], k, axis=1), ((0, 0), (0, LAYERS - k))))
                 factor.append(v.factor)
+                offset.append(np.full(len(v.ops), v.offset))
                 self._summed[v.spec.name] = slice(n, n + len(v.ops))
                 n += len(v.ops)
         self._sum_idx = np.concatenate(rows) if rows else np.zeros((0, LAYERS), np.intp)
         self._sum_mask = np.concatenate(mask) if mask else np.zeros((0, LAYERS), bool)
         self._sum_factor = np.concatenate(factor) if factor else np.zeros(0)
+        self._sum_offset = np.concatenate(offset) if offset else np.zeros(0)
+
+    def _input_var(self, spec: Spec, g: int, members: list[Operation], factor: np.ndarray, state: dict) -> _Var:
+        """A meteorological input: its word in each operation, from the operation's flags and pointers (spec.pick),
+        inactive where the operation doesn't read it. A flag or pointer past an operation's OSV is 0 (a section
+        that is off can leave its part out)."""
+        words, starts = self._osv[spec.optype], self._engine.starts
+
+        def getter(op):
+            return lambda n: int(state[op][words[n]["word"] - 1]) if words[n]["word"] <= len(state[op]) else 0
+
+        chosen = [spec.pick(getter(op)) for op in members]
+        if any(w is not None and words[w]["word"] > len(state[op]) for op, w in zip(members, chosen)):
+            raise HspfError(f"{spec.name}: its word is past the OSV of an operation that reads it")
+        idx = np.array([[starts[op] + words[w]["word"] - 1 if w else 0] for op, w in zip(members, chosen)],
+                       dtype=np.intp)
+        active = np.array([w is not None for w in chosen])
+        return _Var(spec, g, np.full(len(members), np.nan), members, factor, active, idx, offset=_offset(spec.kind),
+                    words=chosen)
 
     def boundaries(self) -> list[dict]:
         """The reach inflows that can be set (grid 3), in the order of their values: each one's reach and the WDM
@@ -953,7 +1082,7 @@ class HspfBmi(Bmi):
             f = words.view("<f4").astype(np.float64)
             undef = (f <= UNDEF).any(axis=1)
             native = f.sum(axis=1)
-        var.value[:] = native * var.factor
+        var.value[:] = native * var.factor + var.offset
         var.value[undef | ~var.active] = np.nan
 
     def _write(self) -> None:
@@ -1030,7 +1159,7 @@ class HspfBmi(Bmi):
             f = self._raw[self._sum_idx].view("<f4").astype(np.float64)
             f[~self._sum_mask] = 0.0
             undef |= (f <= UNDEF).any(axis=1)
-            total += f.sum(axis=1) * self._sum_factor
+            total += f.sum(axis=1) * self._sum_factor + self._sum_offset
         total[undef] = np.nan
         self._sums, self._sum_steps = total / k, k
         self._at_start = False

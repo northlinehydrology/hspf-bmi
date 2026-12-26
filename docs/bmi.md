@@ -79,6 +79,9 @@ its end, without pausing, so that its output files are complete.
   a step, every flux is NaN.
 - **Units** are SI. HSPF keeps land water in inches in both unit systems, and RCHRES water in ft3, ft and ft3/s
   (English) or m3, m and m3/s (metric); the wrapper converts by each operation's UUNITS.
+- **Meteorological inputs** each operation read over the step (precipitation, potential ET, air temperature,
+  dewpoint, wind, solar radiation and a reach's cloud cover) are outputs too
+  ([Meteorological inputs](#meteorological-inputs)).
 - **Temperature and heat.** Temperatures are in degC: HSPF keeps PSTEMP's soil temperatures, PWTGAS's and IWTGAS's
   outflow temperatures and HTRCH's water temperature in degrees C in both unit systems and converts to F only to
   print (`HPERTMP.FOR`, `HPERGAS.FOR`, `HIMPGAS.FOR`, `HRCHHTR.FOR`). HTRCH keeps heat as temperature times volume,
@@ -154,6 +157,57 @@ results need each PERLND's whole day in one inspan (`docs/upstream-issue-etlzon-
 3-day runs end with a shorter update), that every other variable is the hourly run's at the update's end, that a
 daily run with `fluxes = "update"` writes the hourly run's files byte for byte, and that a saved run loads with the
 same means.
+
+## Meteorological inputs
+
+Each operation's meteorological inputs are outputs: the value it read from its time series over HSPF's last step,
+after the UCI's factor (MFACT) and HSPF's conversion to its internal units, in SI, as a mean over the step. With
+`fluxes = "update"` they are means over the update's steps, summed as the fluxes are. They are NaN at time 0 and
+where the operation doesn't read the input.
+
+| input | PERLND | IMPLND | RCHRES | SI |
+|---|---|---|---|---|
+| precipitation | SNOW `PREC`, or PWATER's where SNOW is off | SNOW or IWATER `PREC` | HYDR or HTRCH `PREC` | m s-1 |
+| potential ET or evaporation | PWATER `PETINP` | IWATER `PETINP` | HYDR `POTEV` | m s-1 |
+| air temperature at the gage | ATEMP `GATMP` | ATEMP `GATMP` | HTRCH `GATMP` | degC |
+| air temperature used | `AIRTMP` | `AIRTMP` | HTRCH `AIRTMP` | degC |
+| dewpoint | SNOW `DTMPG` | SNOW `DTMPG` | HTRCH `DEWTMP` | degC |
+| wind | SNOW `WINMOV` | SNOW `WINMOV` | HTRCH `WIND` | m s-1 |
+| solar radiation | SNOW `SOLRAD` | SNOW `SOLRAD` | HTRCH `SOLRAD` | W m-2 |
+| cloud cover | | | HTRCH `CLOUD` | 1 |
+
+- **Where each is read.** The wrapper reads each input from the word of the operation's state the section that uses
+  it keeps it in, and only where that section reads it: precipitation from SNOW's `PREC`, or where SNOW is off and
+  snow is not considered (CSNOFG 0) from PWATER's moisture supply, which is the precipitation it read (`HPERWAT.FOR`:
+  `SUPY= PREC`); potential ET where PWATER or IWATER is on; the gage air temperature where ATEMP is on; the air
+  temperature used where ATEMP corrects it for elevation or a section reads it as an input (AIRTFP > 0); dewpoint
+  where SNOW's energy balance reads it or its degree-day method is given one (else SNOW uses -999); wind and solar
+  radiation where SNOW's energy balance runs; a reach's precipitation where the UCI gives one and HYDR has a surface
+  (AUX1FG) or HTRCH is on; its potential evaporation where HYDR has a surface; HTRCH's inputs where HTRCH is on.
+- **Units.** HSPF's time series tables (`PERLNDTS.SEQ`, `IMPLNDTS.SEQ`, `RCHRESTS.SEQ`) give each input's internal
+  unit and the factor from English and from metric input. PERLND and IMPLND read precipitation and potential ET in
+  inches, temperatures in deg F, wind in miles and solar radiation in langleys, per interval, in both unit systems.
+  RCHRES reads precipitation and potential evaporation in ft (English) or m (metric), temperatures in deg C, wind in
+  m and solar radiation in langleys, per interval, and cloud cover in tenths. HSPF's factors are rounded (0.0833 ft
+  per inch, 0.555 deg C per deg F, 1609 m per mile, 0.0394 in per mm), so one dataset read by a segment and a reach
+  gives values that differ by up to 0.1%: each is what that operation used. A langley is 10 kcal/m2 here, as HSPF
+  takes it (`HRCHHTR.FOR`), so a reach's absorbed solar radiation stays 0.97 CFSAEX times its solar radiation.
+- **Once an hour.** ATEMP updates the gage air temperature, and the air temperature it corrects, at the first
+  interval of each hour; on a step shorter than an hour the value holds through the hour, as HSPF uses it.
+- **Not exposed.** PERLND's and IMPLND's cloud cover, which SNOW reads only inside its METEOR routine and keeps
+  nowhere in its state; and the inputs of other sections (PSTEMP's and PWTGAS's air temperature is ATEMP's or the
+  `AIRTMP` above).
+- **Outputs only.** Setting a meteorological input would go through its EXT SOURCES entry's instruction, as a reach
+  inflow is set: one point per entry, on a grid of its own for each input. That is left until a coupling needs it;
+  a forcing can be written into the WDM file the UCI reads instead.
+
+`tests/test_quality.py` checks them against HSPF: each reach's potential evaporation summed over each month and the
+year is HYDR's printed POTEV, its air temperature and dewpoint at each month's end HTRCH's printed AIRTMP and
+DEWTMP, and TEST07's gage and corrected air temperatures ATEMP's printed values; in TEST10, where a segment and three
+reaches read the same datasets for precipitation, potential ET, wind, solar radiation, dewpoint and air temperature,
+the values agree at every step to within HSPF's factors; HTRCH's absorbed solar radiation is 0.97 CFSAEX times the
+solar radiation at every step; and TEST05 and TEST11 (the same model in English and metric units) read the same
+values bit for bit.
 
 ## Setting values
 

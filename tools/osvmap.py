@@ -21,10 +21,11 @@ import sys
 import tempfile
 
 # operation type -> include files read, one per section the wrapper reads (each also carries the operation's
-# general part): PWATER, PSTEMP, PWTGAS, SEDMNT; IWATER, IWTGAS, SOLIDS; HYDR, HTRCH, SEDTRN, OXRX, NUTRX
+# general part): PWATER, PSTEMP, PWTGAS, SEDMNT, ATEMP, SNOW; IWATER, IWTGAS, SOLIDS, ATEMP, SNOW; HYDR, HTRCH,
+# SEDTRN, OXRX, NUTRX. ATEMP and SNOW keep the meteorological inputs they read (GATMP; PREC, DTMPG, WINMOV, SOLRAD)
 INCLUDES = {
-    "PERLND": ["CPLPW.INC", "CPLST.INC", "CPLPS.INC", "CPLSE.INC"],
-    "IMPLND": ["CILIW.INC", "CILIG.INC", "CILSL.INC"],
+    "PERLND": ["CPLPW.INC", "CPLST.INC", "CPLPS.INC", "CPLSE.INC", "CPLAT.INC", "CPLSN.INC"],
+    "IMPLND": ["CILIW.INC", "CILIG.INC", "CILSL.INC", "CILAT.INC", "CILSN.INC"],
     "RCHRES": ["CRHHD.INC", "CRHHT.INC", "CRHSE.INC", "CRHOX.INC", "CRHNU.INC"],
 }
 
@@ -120,7 +121,7 @@ def offsets(inc_dir: pathlib.Path, inc: str, names: list[str]) -> dict[str, tupl
 
 # The build's format, which HspfBmi checks (hspf_bmi.bmi.BUILD_FORMAT, the same number), so that a build made by an
 # older hspf-bmi is made again rather than misread. Raise both when the hooks' commands or this map's contents change.
-FORMAT = 4
+FORMAT = 5
 
 
 def main() -> None:
