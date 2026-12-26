@@ -76,7 +76,8 @@ hec_skip() {
   esac
   local base
   base=$(echo "$1" | sed -E 's/(in90|pc|90)\.for$//')
-  [ "$base" != "$1" ] && echo "$HEC_FILES" | grep -qx "${base}dg.for"
+  # a here-string, not a pipe: under pipefail, grep -q leaving early can fail the echo writing to it (SIGPIPE)
+  [ "$base" != "$1" ] && grep -qx "${base}dg.for" <<< "$HEC_FILES"
 }
 
 shopt -s nullglob
@@ -95,7 +96,7 @@ for d in $LIBS; do
       # HBINUX writes the .hbn layout HSPF writes on Windows
       ADWDM/wdoplf90.for|ADWDM/usyslf90.for|UTIL/utsclf90.for|UTIL/utscxx.for|HSPF125/hbinlh.for) continue ;;
       hec/*) if hec_skip "$lb"; then continue; fi ;;
-      *) if echo "$ex" | grep -qx "$lb"; then continue; fi ;;
+      *) if grep -qx "$lb" <<< "$ex"; then continue; fi ;;
     esac
     o="$B/obj/$d/${b%.*}.o"
     inc=(-I"$S/$d" -I"$S/HSPF125" -I"$S/ADWDM" -I"$S/UTIL" -I"$S/AIDE" -J "$B/obj/$d")
