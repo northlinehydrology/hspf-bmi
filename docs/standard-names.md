@@ -4,7 +4,7 @@ hspf-bmi names its variables by the CSDMS Standard Names rules
 ([csdms.colorado.edu/wiki/CSDMS_Standard_Names](https://csdms.colorado.edu/wiki/CSDMS_Standard_Names)): an object
 part, `__`, then a quantity part. Units are never in a name. The registry of names
 ([csdms/standard_names_registry](https://github.com/csdms/standard_names_registry)) was last changed on 2016-08-03,
-so most names here are new: built by the rules, not on the registry. Eight of the 122 are on it.
+so most names here are new: built by the rules, not on the registry. Nine of the 144 are on it.
 
 The table lists every name the wrapper can return. A model has a PERLND variable only if its ingroup has a PERLND
 operation, and likewise for IMPLND and RCHRES; it has `boundary_water__volume_flow_rate` only if its UCI reads a
@@ -43,6 +43,15 @@ Every input is also an output.
   or to another reach, so the names say diversion, not withdrawal. A reach inflow keeps
   `boundary_water__volume_flow_rate`, the name hechms-bmi and hecras-bmi give a flow set at a boundary. A lateral
   inflow set into a pervious segment is a depth flux set at the segment's boundary, `boundary_water__volume_flux`.
+- **Meteorological inputs.** An input is named for where the operation takes it: the segment's surface
+  (`land~pervious_surface`, `land~impervious_surface`) or the reach's (`channel_water_surface`), as the registry
+  writes `land_surface_air__temperature` and `sea_surface_water__precipitation_leq-volume_flux`. Precipitation is the
+  registry's `precipitation_leq-volume_flux`. HSPF's input potential ET, before its section adjusts it, is
+  `unadjusted_potential_evapotranspiration_volume_flux`, beside PET's own name. The air temperature at the gage is
+  `air~gage`; the air temperature HSPF corrects from it for elevation, or reads where ATEMP is off, is plain `air`
+  (the reach's, `channel_water_surface_air__temperature`, is on the registry). Wind movement over a step is a mean
+  `wind__speed`, solar radiation `radiation~incoming~shortwave__energy_flux`, and a reach's cloud cover
+  `sky~cloud-covered__area_fraction`, after the registry's `region_state_land~cloud-covered__area_fraction`.
 - **Temperature and heat.** Temperatures are in degC, as in the other Northline wrappers. An outflow's temperature
   is its water's, with direction on the object (`soil_interflow_water~outgoing__temperature`). Heat carried by
   water through a reach's entrance or exit is an `energy_flow_rate` (W) of `heat` on that object, as the registry
@@ -192,3 +201,25 @@ exactly the names the wrapper can return with their units and direction, and eac
 | `channel_exit_water_x-section_ammonia-as-nitrogen~total__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `ROTAM` | dissolved total ammonia as N carried out, all exits; NaN where TAMFG is off |
 | `channel_exit_water_x-section_nitrite-as-nitrogen__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `RONO2` | dissolved nitrite as N carried out, all exits; NaN where NO2FG is off |
 | `channel_exit_water_x-section_orthophosphate-as-phosphorus__mass_flow_rate` | out | kg s-1 | new | `channel_exit_water_x-section_sediment~suspended__mass_flow_rate` | RCHRES NUTRX `ROPO4` | dissolved orthophosphate as P carried out, all exits; NaN where PO4FG is off |
+| `land~pervious_surface_water__precipitation_leq-volume_flux` | out | m s-1 | new | `atmosphere_water__precipitation_leq-volume_flux` | PERLND SNOW `PREC`, or PWATER `SUPY` where SNOW is off | precipitation the segment read |
+| `land~pervious_water__unadjusted_potential_evapotranspiration_volume_flux` | out | m s-1 | new | `land_surface_water__potential_evaporation_volume_flux` | PERLND PWATER `PETINP` | input potential evapotranspiration, before PWATER's adjustment (PET is PETINP times PETADJ) |
+| `land~pervious_surface_air~gage__temperature` | out | degC | new | `land_surface_air__temperature` | PERLND ATEMP `GATMP` | air temperature at the gage (ATEMP updates it once an hour) |
+| `land~pervious_surface_air__temperature` | out | degC | new | `land_surface_air__temperature` | PERLND ATEMP `AIRTMP`, or the input where ATEMP is off | air temperature the segment used: the gage's corrected for elevation, or as read |
+| `land~pervious_surface_air_water~vapor__dew_point_temperature` | out | degC | new | `atmosphere_bottom_air_water~vapor__dew_point_temperature` | PERLND SNOW `DTMPG` | dewpoint, where SNOW reads one |
+| `land~pervious_surface_wind__speed` | out | m s-1 | new | `land_surface_wind__reference_height_speed` | PERLND SNOW `WINMOV` | wind movement over the step as a mean speed (SNOW's energy balance) |
+| `land~pervious_surface_radiation~incoming~shortwave__energy_flux` | out | W m-2 | new | `land_surface_radiation~incoming~shortwave__energy_flux` | PERLND SNOW `SOLRAD` | solar radiation (SNOW's energy balance) |
+| `land~impervious_surface_water__precipitation_leq-volume_flux` | out | m s-1 | new | `atmosphere_water__precipitation_leq-volume_flux` | IMPLND SNOW or IWATER `PREC` | precipitation the segment read |
+| `land~impervious_surface_water__unadjusted_potential_evapotranspiration_volume_flux` | out | m s-1 | new | `land_surface_water__potential_evaporation_volume_flux` | IMPLND IWATER `PETINP` | input potential evapotranspiration, before IWATER's adjustment |
+| `land~impervious_surface_air~gage__temperature` | out | degC | new | `land_surface_air__temperature` | IMPLND ATEMP `GATMP` | air temperature at the gage (ATEMP updates it once an hour) |
+| `land~impervious_surface_air__temperature` | out | degC | new | `land_surface_air__temperature` | IMPLND ATEMP `AIRTMP`, or the input where ATEMP is off | air temperature the segment used |
+| `land~impervious_surface_air_water~vapor__dew_point_temperature` | out | degC | new | `atmosphere_bottom_air_water~vapor__dew_point_temperature` | IMPLND SNOW `DTMPG` | dewpoint, where SNOW reads one |
+| `land~impervious_surface_wind__speed` | out | m s-1 | new | `land_surface_wind__reference_height_speed` | IMPLND SNOW `WINMOV` | wind movement over the step as a mean speed (SNOW's energy balance) |
+| `land~impervious_surface_radiation~incoming~shortwave__energy_flux` | out | W m-2 | new | `land_surface_radiation~incoming~shortwave__energy_flux` | IMPLND SNOW `SOLRAD` | solar radiation (SNOW's energy balance) |
+| `channel_water_surface_water__precipitation_leq-volume_flux` | out | m s-1 | new | `sea_surface_water__precipitation_leq-volume_flux` | RCHRES HYDR or HTRCH `PREC` | precipitation on the reach's surface, as a depth |
+| `channel_water_surface_water__potential_evaporation_volume_flux` | out | m s-1 | new | `land_surface_water__potential_evaporation_volume_flux` | RCHRES HYDR `POTEV` | potential evaporation from the reach's surface |
+| `channel_water_surface_air~gage__temperature` | out | degC | new | `channel_water_surface_air__temperature` | RCHRES HTRCH `GATMP` | air temperature at the gage |
+| `channel_water_surface_air__temperature` | out | degC | registry |  | RCHRES HTRCH `AIRTMP` | air temperature over the reach: the gage's corrected for elevation |
+| `channel_water_surface_air_water~vapor__dew_point_temperature` | out | degC | new | `atmosphere_bottom_air_water~vapor__dew_point_temperature` | RCHRES HTRCH `DEWTMP` | dewpoint |
+| `channel_water_surface_wind__speed` | out | m s-1 | new | `land_surface_wind__reference_height_speed` | RCHRES HTRCH `WIND` | wind movement over the step as a mean speed |
+| `channel_water_surface_radiation~incoming~shortwave__energy_flux` | out | W m-2 | new | `land_surface_radiation~incoming~shortwave__energy_flux` | RCHRES HTRCH `SOLRAD` | solar radiation |
+| `channel_water_surface_sky~cloud-covered__area_fraction` | out | 1 | new | `region_state_land~cloud-covered__area_fraction` | RCHRES HTRCH `CLOUD` | cloud cover |

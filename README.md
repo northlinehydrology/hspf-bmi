@@ -96,6 +96,10 @@ The wrapper exposes the model as built: it adds no operations, connections or ti
   dissolved oxygen, BOD (OXRX) and dissolved nutrients (NUTRX). Water stores (all but the canopy), a reach's water
   temperature and land sediment storage can be set; fluxes are outputs, each a mean over HSPF's last time step (a
   reach's outflow rate at the step's end has a name of its own).
+- **Meteorological inputs:** each operation's precipitation, potential ET or evaporation, air temperature (at the
+  gage and as used), dewpoint, wind, solar radiation and a reach's cloud cover, as HSPF read them over its last step
+  (or with `fluxes = "update"`, as means over the update), in SI. NaN where the operation doesn't read one
+  ([docs/bmi.md](docs/bmi.md#meteorological-inputs)).
 - **Fluxes over the update:** with `fluxes = "update"` in the configuration, each flux is a mean over the whole
   update, for any time step that is a whole number of HSPF's: HSPF pauses at each of its own steps and the wrapper
   adds the step's fluxes up, so a model stepped daily gives each day's mean outflow, ET and the rest. HSPF then runs in
