@@ -406,6 +406,18 @@ def _word(spec: Spec, info: dict) -> int:
 BUILD_FORMAT = 5
 
 
+def build_has_dss(hspf: Path) -> bool | None:
+    """Whether the build of ``hspf`` reads and writes HEC-DSS files, from its BUILD.txt (``hec-dss: yes`` or
+    ``no``); None for a build without one (not made by `hspf-bmi build`)."""
+    path = hspf.parent.parent / "BUILD.txt"
+    if not path.is_file():
+        return None
+    for ln in path.read_text(errors="replace").splitlines():
+        if ln.startswith("hec-dss:"):
+            return ln.split(":", 1)[1].split()[:1] == ["yes"]
+    return False   # a build older than the HEC-DSS option: no such line, and no HEC-DSS
+
+
 def _osvmap(hspf: Path) -> dict:
     import json
 
@@ -485,7 +497,7 @@ def _uci_date(fields: list[int], end: bool) -> datetime:
 
 
 def read_uci(path: Path) -> dict:
-    """START, END and the ingroups of a UCI file."""
+    """START, END and the ingroups of a UCI file, and the HEC-DSS files its FILES block names."""
     lines = _uci_lines(path)
     # GLOBLK takes GLOBAL's first line as the run's information and the next as its dates, whatever they say;
     # HSPF's UCI reader skips blank and comment lines (GETUCI)
@@ -510,7 +522,14 @@ def read_uci(path: Path) -> dict:
             inside = False
         elif w and not inside and w[0] != "INDELT":
             outside += 1
-    return {"start": start, "end": end, "ingroups": len(ingrps), "outside": outside, "indelt": indelt}
+    try:
+        files = _block(lines, "FILES")
+    except ValueError:
+        files = []
+    # a FILES line's type is its first word: DSS1, DSS2 ... for a HEC-DSS file (HSPF's FILOPN)
+    dss = [ln.split()[-1] for ln in files if ln[:6].strip().upper().startswith("DSS") and len(ln.split()) >= 3]
+    return {"start": start, "end": end, "ingroups": len(ingrps), "outside": outside, "indelt": indelt,
+            "dss": dss}
 
 
 @dataclass(frozen=True)
@@ -826,6 +845,10 @@ class HspfBmi(Bmi):
             raise ValueError(f"{uci.name} has {info['ingroups']} ingroups; hspf-bmi runs a UCI with exactly one "
                              "(HSPF runs ingroups one after another over the whole run, so they cannot be paused "
                              "together)")
+        if info["dss"] and build_has_dss(hspf) is False:
+            raise HspfError(f"{uci.name} names HEC-DSS files ({', '.join(info['dss'])}), and the HSPF build at "
+                            f"{hspf.parent.parent} has no HEC-DSS (its BUILD.txt says why): `HSPFBMI_DSS=1 hspf-bmi build` "
+                            "builds it, or stops with the compiler's error (docs/hecdss.md)")
         indelt = info["indelt"][0]
         if self._step <= 0 or (self._step / 60) % indelt:
             raise ValueError(f"time_step {self._step:g} s is not a whole number of the ingroup's INDELT "

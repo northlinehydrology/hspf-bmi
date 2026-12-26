@@ -24,7 +24,7 @@ def test_fields_are_read_by_column_whatever_separates_them(tmp_path):
     spaced = read_uci(uci(tmp_path, "  START       2022 01  1  1  0  END    2023 12 31 24  0",
                           "    INGRP              INDELT  1: 0"))
     assert usual == spaced == {"start": datetime(2022, 1, 1, 1), "end": datetime(2024, 1, 1), "ingroups": 1,
-                               "outside": 0, "indelt": [60]}
+                               "outside": 0, "indelt": [60], "dss": []}
 
 
 def test_blank_fields_take_hspfs_defaults(tmp_path):
@@ -71,3 +71,44 @@ def test_every_unreadable_date_is_a_value_error(tmp_path):
         read_uci(uci(tmp_path, "  START       1976              END    9999/12"))
     with pytest.raises(ValueError, match="END 1976/13/0 24:00 is not a date"):
         read_uci(uci(tmp_path, "  START       1976              END    1976/13"))
+
+
+DATES = "  START       1976/01/01 00:00  END    1976/12/31 24:00"
+FILES = ("FILES\n<FILE>  <UN#>***<----FILE NAME------->\nWDM        21   test.wdm\nDSS1       31   test1.dss\n"
+         "MESSU      23   test12.ech\nEND FILES\n")
+
+
+def test_the_hec_dss_files_a_uci_names(tmp_path):
+    path = uci(tmp_path, DATES)
+    assert read_uci(path)["dss"] == []
+    path.write_text(path.read_text().replace("RUN\n", "RUN\n" + FILES, 1))
+    assert read_uci(path)["dss"] == ["test1.dss"]
+
+
+def _build(tmp_path, dss: str | None):
+    """A stand-in build folder: step/hspf and, unless dss is None, a BUILD.txt with its hec-dss line."""
+    b = tmp_path / "build"
+    (b / "step").mkdir(parents=True)
+    (b / "step" / "hspf").write_text("")
+    if dss is not None:
+        (b / "BUILD.txt").write_text(f"compiler: x\nhec-dss: {dss}\nplatform: y\n")
+    return b / "step" / "hspf"
+
+
+@pytest.mark.parametrize("line, has", [("yes (HSPDSS and lib3.0/SRC/hec)", True), ("no (HSPNODSS)", False),
+                                       ("no (HSPNODSS) (its library didn't compile)", False), (None, None)])
+def test_a_build_says_whether_it_has_hec_dss(tmp_path, line, has):
+    from hspf_bmi.bmi import build_has_dss
+    assert build_has_dss(_build(tmp_path, line)) is has
+
+
+def test_a_dss_model_is_refused_on_a_build_without_hec_dss(tmp_path):
+    from hspf_bmi import HspfBmi
+    from hspf_bmi.engine import HspfError
+    path = uci(tmp_path, DATES)
+    path.write_text(path.read_text().replace("RUN\n", "RUN\n" + FILES, 1))
+    hspf = _build(tmp_path, "no (HSPNODSS)")
+    cfg = tmp_path / "hspf.toml"
+    cfg.write_text(f'uci = "{path.as_posix()}"\nhspf = "{hspf.as_posix()}"\n')
+    with pytest.raises(HspfError, match=r"names HEC-DSS files \(test1.dss\).*no HEC-DSS.*HSPFBMI_DSS=1"):
+        HspfBmi().initialize(str(cfg))
