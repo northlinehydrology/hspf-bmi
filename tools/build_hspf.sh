@@ -142,6 +142,11 @@ if [ "$DSS" = 1 ]; then
   "$FC" -o "$B/dssdump$EXE" "$DRV/dssdump.o" "$B/obj/libhec.a" "$B/obj/liblahey.a" 2>&1 | grep -v 'ld: warning' || true
   test -x "$B/dssdump$EXE"
 fi
+# the WDM writer (hspf_bmi.wdm): a small program on RESPEC's WDM library, linked as HSPF is
+rm -f "$B/hspf-bmi-wdm$EXE"
+"$FC" "${FF[@]}" -c "$ROOT/fortran/hspf_bmi_wdm.f90" -o "$DRV/hspf_bmi_wdm.o"
+"$FC" -o "$B/hspf-bmi-wdm$EXE" "$DRV/hspf_bmi_wdm.o" "${A[@]}" "${A[@]}" 2>&1 | grep -v 'ld: warning' || true
+test -x "$B/hspf-bmi-wdm$EXE"
 # the libraries call each other in both directions: list them twice
 "$FC" -o "$B/stock/hspf$EXE" "$DRV/HSPFBAT.o" "$DRV/Hspsta.o" "$DRV/changedirqq.o" "$DRV/crintp.o" "${A[@]}" "${A[@]}" \
   2>&1 | grep -v 'ld: warning' || true
@@ -151,8 +156,8 @@ test -x "$B/stock/hspf$EXE" && test -x "$B/step/hspf$EXE"
 # HSPF declares some COMMON blocks at several lengths, and the linker must give each its largest (on macOS, Apple's
 # newer linker doesn't); a block left short is overrun without any error, so check
 if [ "$(uname -s)" = Darwin ]; then
-  for p in stock step; do
-    "$PY" -I "$ROOT/tools/check_commons.py" "$B/$p/hspf" "$B/obj" || {
+  for p in stock/hspf step/hspf hspf-bmi-wdm; do
+    "$PY" -I "$ROOT/tools/check_commons.py" "$B/$p" "$B/obj" || {
       echo "the linker gave a COMMON block less room than HSPF declares (tools/check_commons.py)" >&2
       exit 1
     }
@@ -171,4 +176,4 @@ cp "$SRC/lib3.0/hspfmsg.wdm" "$B/hspfmsg.wdm"
   echo "platform: $(uname -sm)"
 } > "$B/BUILD.txt"
 cat "$B/BUILD.txt"
-echo "built $B/stock/hspf$EXE and $B/step/hspf$EXE"
+echo "built $B/stock/hspf$EXE, $B/step/hspf$EXE and $B/hspf-bmi-wdm$EXE"
