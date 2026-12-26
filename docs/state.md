@@ -54,7 +54,9 @@ A folder with two files:
   the SHA-256 of each file the run started from (the UCI's folder as `initialize` copied it, and HSPF's message
   file), the time step, START, the pause (its number from 0 and its time), how many words were written and the
   SHA-256 of `written.bin`. It also holds two sets of values: those set through the BMI since the pause and not yet
-  given to HSPF, and the reach inflows and outflow demands still held (under `inflows` and `demands`). A state
+  given to HSPF, and the reach inflows and outflow demands still held (under `inflows` and `demands`). With them go
+  the `fluxes` setting and, for `fluxes = "update"`, the number of HSPF steps in the last update (`steps`); a state
+  saved before these existed is one with `fluxes = "step"`. A state
   hspf-bmi 0.3.0 saved has no `demands`, since that version found none: it loads with each demand as the UCI gives
   it.
 - `written.bin`: each word written into HSPF's memory, in order, as five little-endian 32-bit integers: the pause it
@@ -74,6 +76,9 @@ A folder with two files:
    pauses before pause `N` without announcing them. The repeat has no round trip per pause. HSPF announces pause `N`
    as usual, and the wrapper checks that it is the saved pause.
 4. The values set since the saved pause and the inflows and demands held are put back for the next update.
+
+With `fluxes = "update"`, step 3 runs on only to the pause where the last update started, and the wrapper then runs
+that update's steps itself, reading each, so the means read after the load are the saved run's.
 
 If HSPF fails while it repeats the run, the model is left finalized, with no HSPF running: the run it replaced is
 gone by then. A `get_value_ptr` array held across a load shows the loaded run.

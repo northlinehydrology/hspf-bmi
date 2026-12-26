@@ -24,7 +24,9 @@ another. So it exposes what the UCI already has and builds nothing for a particu
   an INGRP block (HSPF runs each in an ingroup of its own), or a time step that is not a whole number of the
   ingroup's step. It also refuses windows that end inside a day where any PERLND but the last to run uses the IHM
   lower-zone ET option (PWAT-PARM1 VLE 2 or 3): HSPF keeps that option's daily ratio outside each PERLND's state, so
-  a later PERLND's ratio would reach an earlier one (`docs/upstream-issue-etlzon-lzrat.md`).
+  a later PERLND's ratio would reach an earlier one (`docs/upstream-issue-etlzon-lzrat.md`). With `fluxes =
+  "update"` HSPF's windows are its own steps, so on a model with a step shorter than a day that option is refused
+  whatever the time step ([Fluxes over the update](#fluxes-over-the-update)).
 - **What it warns about** is the other place HSPF's own results depend on its inspan layout
   (`docs/feasibility.md`): the run's first WDM read starting before its dataset's data, from a dataset with a longer
   step than the run's. HSPF's WDM library places that read's values early, for GETWDM's first 500 values unbroken
@@ -39,6 +41,7 @@ another. So it exposes what the UCI already has and builds nothing for a particu
 uci = "model/TEST10.UCI"   # the UCI file, relative to this file; HSPF runs in a copy of its folder
 run_dir = "runs/test10"     # the working copy; default runs/<uci name> beside this file
 time_step = 86400           # seconds per update(): a whole number of the ingroup's INDELT (default one day)
+fluxes = "step"             # a flux is a mean over HSPF's last step ("step", the default) or the update ("update")
 hspf = "build/step/hspf"    # the stepping build; default $HSPFBMI_HSPF, else build/ in a checkout, else hspf-bmi build's
 message_file = "build/hspfmsg.wdm"  # HSPF's message file; default beside the build
 ```
@@ -68,7 +71,8 @@ its end, without pausing, so that its output files are complete.
   operations, each in the order HSPF runs them. They are `points` grids. HSPF's segments and reaches have no
   coordinates, so x is each one's operation number and y is 0. `object_ids(grid)` gives the operation numbers.
 - **States** are the values at the pause. **Fluxes** are HSPF's totals over its last time step before the pause,
-  divided by that step: a mean rate over the step, not over the update. So a reach's outflow
+  divided by that step: a mean rate over the step, not over the update. With `fluxes = "update"` they are means
+  over the whole update ([Fluxes over the update](#fluxes-over-the-update)). So a reach's outflow
   (`channel_exit_water_x-section__volume_flow_rate`) is HSPF's `ROVOL` over the step, and with the inflow,
   precipitation and evaporation it closes the reach's water balance. HSPF's outflow rate at the end of the step, `RO`
   (`HRCHHYD.FOR`), is `channel_exit_water_x-section__step-end_volume_flow_rate`. At time 0, before HSPF has computed
@@ -118,6 +122,38 @@ its end, without pausing, so that its output files are complete.
   volume; the process terms of each balance (reaeration, decay, benthal flux, nitrification, volatilization and
   others); outflow through each exit of a reach with several; PERLND's irrigation (IRRIG) and snowpack (SNOW); sediment-associated ammonium and phosphate, and
   atmospheric deposition of nutrients; and the PLANK, PHCARB, MSTLAY, PEST, NITR, PHOS and TRACER sections.
+
+## Fluxes over the update
+
+HSPF keeps each flux as a total over its last interval and overwrites it at the next, so a run paused once a day
+holds only the day's last step. With `fluxes = "update"` the wrapper pauses HSPF at each of its own steps inside
+each update, reads every flux there, and gives each one's mean over the update: the sum of its values over the
+update's steps, divided by the number of steps. Multiplied by the update's length, that is the update's total. It
+works with any `time_step` that is a whole number of HSPF's steps, and the run's last update may have fewer steps.
+The values are added in float64, in step order, after the same conversion to SI that `get_value` makes, so each mean
+is bit for bit the sum of the values a run stepped every HSPF step would read, divided by their number. States, a
+reach's step-end outflow rate (`RO`), temperatures and concentrations are the values at the pause, as without it.
+
+What it costs is HSPF's inspans: they are one HSPF step long, as in a run stepped every HSPF step, so HSPF writes
+that run's files (the same values as a daily run, its report pages in that run's order; `docs/feasibility.md`), and
+the IHM ET option is refused on a model whose step is shorter than a day. Each HSPF step's pause reads the fluxes'
+words from HSPF (one `gather`), which a run with `fluxes = "step"` reads only when a value is asked for.
+
+Why not HSPF's own totals: HSPF keeps flux totals over its printout periods (PERLND's `PERACC` adds each interval to
+the day's total, the day's to the month's, the month's to the year's), but only for an operation with printout or
+binary output in its PRINT-INFO or BINARY-INFO, only over the day, month and print year, and in single precision. It
+resets each total at its period's last interval, after printing it and before the inspan ends, so a pause at
+midnight finds the day's total already zero and the month's holding it rounded into the month so far; the last day of
+a print year is in none of them. A pause can't recover an update's total from them. And HSPF keeps no value from
+inside an inspan anywhere else the wrapper could read without adding time series to the UCI. So a mean over the
+update needs a pause at each step. A model using the IHM option on a step shorter than a day can have neither: its
+results need each PERLND's whole day in one inspan (`docs/upstream-issue-etlzon-lzrat.md`).
+
+`tests/test_update_fluxes.py` checks each update's mean of every summed flux against an hourly run with `fluxes =
+"step"`, bit for bit, at updates of one hour, 7 hours, one day and 3 days over 20 days of TEST10 (the 7-hour and
+3-day runs end with a shorter update), that every other variable is the hourly run's at the update's end, that a
+daily run with `fluxes = "update"` writes the hourly run's files byte for byte, and that a saved run loads with the
+same means.
 
 ## Setting values
 
@@ -232,7 +268,9 @@ covers the run where HSPF reads it on its own, and special actions that change t
 
 `save_state(path)` saves the run at a pause to a folder and returns its path. `load_state(path)` replaces the run of an
 `HspfBmi` initialized from the same model with the saved one. The loaded run carries on exactly as the saved run would
-have. `get_state()` and `set_state(bytes)` do the same with the folder as bytes. Values set since the pause and the
+have. With `fluxes = "update"`, a load repeats the last update's steps the way `update()` ran them, so the fluxes
+read after it are the saved run's means; a state saved with one `fluxes` setting is refused by a model with the
+other. `get_state()` and `set_state(bytes)` do the same with the folder as bytes. Values set since the pause and the
 reach inflows, demands and lateral inflows held are saved with the run (a state hspf-bmi 0.4.0 saved holds no
 lateral inflows, and loads with each as the UCI gives it). The state is the run that reached the pause: a load runs HSPF
 from START to the saved pause again, in the same windows and with the same values set. That takes HSPF's own run time to
@@ -244,10 +282,11 @@ gives the choice, the tests and the costs.
 ## Cost of a pause
 
 The wrapper reads HSPF's state only when a value is asked for: a run stepped with nothing read writes nothing at its
-pauses. At `initialize` it gives HSPF the OSV address of every word its variables use (the hooks' `want` command). A
-read has HSPF write only those words, through a file in the run folder (`gather`), and each variable is decoded from
-them when it is first asked for at that pause. Setting and reading reach inflows and demands reads nothing from
-HSPF; what a demand took is read like any other output.
+pauses (with `fluxes = "update"`, each of HSPF's steps reads the fluxes' words, above). At `initialize` it gives
+HSPF the OSV address of every word its variables use (the hooks' `want` command). A read has HSPF write only those
+words, through a file in the run folder (`gather`), and each variable is decoded from them when it is first asked
+for at that pause. Setting and reading reach inflows and demands reads nothing from HSPF; what a demand took is read
+like any other output.
 
 TEST10 stepped hourly over its year (8,784 pauses) took 0.7 s with nothing read and 1.6 s with one variable read at
 every pause. Reading the whole OSV at each pause, as 0.2.0 did, took 9.9 s. On the Salinas Valley model's upper half

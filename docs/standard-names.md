@@ -20,8 +20,9 @@ Every input is also an output.
 - **closest registry name:** for a new name, the nearest registry name in meaning. It may differ in object, quantity
   or units (a registry `volume_flux` is a rate per area). Blank where nothing is close.
 - **model variable:** the HSPF variable in the operation's OSV, by its name in HSPF's include files and its
-  section. A flux is HSPF's total over its last time step before the pause, divided by that step. A reach's
-  outflow rate at the end of that step, HSPF's `RO`, is the one rate that is not a mean; its name says `step-end`.
+  section. A flux is HSPF's total over its last time step before the pause, divided by that step, or with `fluxes =
+  "update"` its total over the update's steps, divided by the update (`docs/bmi.md`). A reach's outflow rate at the
+  end of that step, HSPF's `RO`, is the one rate that is not a mean; its name says `step-end`.
 - **How names are formed** (shared with the other Northline wrappers' names, so one quantity has one name in each):
   which layer or zone is an adjective on the object (`soil_layer~upper`, `groundwater_layer~active`), and so is
   direction (`water~outgoing`). PERLND and IMPLND both have surface storage, runoff, moisture supply and potential
