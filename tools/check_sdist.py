@@ -1,6 +1,6 @@
 """Check that a source distribution holds only files git tracks (and the PKG-INFO the build writes).
 
-    python tools/check_sdist.py dist/hspf_bmi-0.5.0.tar.gz
+    python tools/check_sdist.py dist/hspf_bmi-0.6.0.tar.gz
 
 Run in CI after HSPF is built, so a build folder is there to leak. The 0.1.0 sdist took in RESPEC's source from
 build/src (49.5 MB): hatchling drops every .gitignore pattern when one matches the project's own path, and GitHub's
