@@ -19,6 +19,12 @@ New:
   cover in tenths); a langley is HSPF's 10 kcal/m2. With `fluxes = "update"` each is a mean over the update. NaN
   where the operation doesn't read the input. A build made by an earlier hspf-bmi (format 4) is refused: run
   `hspf-bmi build` again (its OSV map now holds ATEMP's and SNOW's words).
+- Writing a WDM file from a forcing: `hspf-bmi wdm` (and `hspf_bmi.wdm`) writes a CSV's columns, or arrays, into
+  new datasets of a WDM file with RESPEC's WDM library, through `hspf-bmi-wdm`, a program `hspf-bmi build` now
+  builds. Values are stored as the single-precision numbers given, to the bit, from the start of the first interval
+  (a CSV's times are interval ends unless `--times start`), at a step of whole minutes up to a day. Each dataset
+  gets the attributes HSPF gives a dataset it makes (TCODE, TSSTEP, TGROUP years, TSBYR the decade's first year,
+  TSFORM, TSTYPE and IDCONS).
 
 ## 0.5.0 (2026-12-25)
 

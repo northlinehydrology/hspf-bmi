@@ -198,8 +198,9 @@ where the operation doesn't read the input.
   nowhere in its state; and the inputs of other sections (PSTEMP's and PWTGAS's air temperature is ATEMP's or the
   `AIRTMP` above).
 - **Outputs only.** Setting a meteorological input would go through its EXT SOURCES entry's instruction, as a reach
-  inflow is set: one point per entry, on a grid of its own for each input. That is left until a coupling needs it;
-  a forcing can be written into the WDM file the UCI reads instead.
+  inflow is set: one point per entry, on a grid of its own for each input. That is left until a coupling needs it.
+  A forcing can be written into the WDM file the UCI reads instead: `hspf-bmi wdm` writes a CSV's columns as new
+  datasets with RESPEC's WDM library (README, "Writing a WDM file"), and these outputs show what HSPF read from them.
 
 `tests/test_quality.py` checks them against HSPF: each reach's potential evaporation summed over each month and the
 year is HYDR's printed POTEV, its air temperature and dewpoint at each month's end HTRCH's printed AIRTMP and

@@ -1,7 +1,8 @@
-"""Build HSPF for hspf-bmi: the ``hspf-bmi`` command.
+"""Build HSPF for hspf-bmi, and write WDM files for it: the ``hspf-bmi`` command.
 
     hspf-bmi build     # download RESPEC's HSPF 12.5 source, check it, build stock HSPF and the stepping build
     hspf-bmi where     # where the stepping build is
+    hspf-bmi wdm forcing.csv model.wdm --dsn PREC=101 --dsn PETINP=102   # write a CSV's series into a WDM file
 
 The build script, the hooks and the main program ship inside the package; the build goes to a folder of your own
 (``HSPFBMI_HOME``, or by default ``~/Library/Application Support/hspf-bmi`` on macOS, ``%LOCALAPPDATA%\\hspf-bmi``
@@ -91,13 +92,34 @@ def build() -> Path:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="hspf-bmi", description="Build HSPF for hspf-bmi.")
+    ap = argparse.ArgumentParser(prog="hspf-bmi", description="Build HSPF for hspf-bmi, and write WDM files for it.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("build", help=f"download, check and build HSPF {TAG}: stock and the stepping build")
     sub.add_parser("where", help="print where the stepping build is")
+    w = sub.add_parser("wdm", help="write a CSV's columns into a WDM file, each as a new dataset (hspf_bmi.wdm)")
+    w.add_argument("csv", help="first column the times, evenly spaced; then a column for each series")
+    w.add_argument("wdm", help="the WDM file (made if it doesn't exist)")
+    w.add_argument("--dsn", action="append", required=True, metavar="COLUMN=NUMBER",
+                   help="a column to write and its dataset number; repeat for each")
+    w.add_argument("--times", choices=("end", "start"), default="end",
+                   help="whether the times are the intervals' ends (HSPF's way, the default) or starts")
+    w.add_argument("--tsform", choices=("mean", "total", "instantaneous", "minimum", "maximum"), default="mean",
+                   help="the datasets' TSFORM (default mean, as HSPF gives the datasets it makes)")
+    w.add_argument("--hspf", help="the stepping HSPF whose build has hspf-bmi-wdm (default: as the wrapper finds it)")
     a = ap.parse_args(argv)
     if a.cmd == "build":
         print(f"HSPF stepping build: {build()}")
+        return 0
+    if a.cmd == "wdm":
+        from .wdm import TSFORMS, write_csv
+
+        try:
+            dsns = {k: int(v) for k, v in (d.rsplit("=", 1) for d in a.dsn)}
+        except ValueError:
+            ap.error("--dsn takes COLUMN=NUMBER")
+        write_csv(a.csv, a.wdm, dsns, a.times, TSFORMS[a.tsform], a.hspf)
+        for name, dsn in dsns.items():
+            print(f"{a.wdm}: dataset {dsn} from {name}")
         return 0
     try:
         print(find_executable())
