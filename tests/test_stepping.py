@@ -331,5 +331,5 @@ def test_a_build_from_an_older_hspf_bmi_is_refused(config, tmp_path):
     (old / "osvmap.json").write_text(json.dumps(osv))
     shutil.copy2(BUILD / "hspfmsg.wdm", old / "hspfmsg.wdm")
     m = HspfBmi()
-    with pytest.raises(HspfError, match=r"older hspf-bmi \(format 1, not 4\): run `hspf-bmi build` again"):
+    with pytest.raises(HspfError, match=r"older hspf-bmi \(format 1, not 5\): run `hspf-bmi build` again"):
         m.initialize(str(config(hspf=(old / "step" / "hspf").as_posix())))
