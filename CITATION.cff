@@ -3,7 +3,7 @@ message: "If you use hspf-bmi in your work, please cite it as below."
 title: "hspf-bmi: HSPF paused one window at a time through the Basic Model Interface"
 type: software
 version: 0.6.0
-date-released: 2026-12-26
+date-released: 2026-12-27
 authors:
   - family-names: Sommerlot
     given-names: Andrew

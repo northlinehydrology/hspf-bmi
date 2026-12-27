@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (2026-12-26)
+## 0.6.0 (2026-12-27)
 
 Upgrading: run `hspf-bmi build` again. The build format is now 5, so a build made by 0.5.0 or earlier is refused,
 and the build now also makes the WDM writer and, where its library compiles, HEC-DSS.
